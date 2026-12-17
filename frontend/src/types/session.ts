@@ -5,8 +5,9 @@ export interface Session {
   title: string;
   created_at: string;
   updated_at: string;
-  query_count: number;
-  sources_used: string[];
+  /** Unset when loaded from the session list, which has no turn data. */
+  query_count?: number;
+  sources_used?: string[];
 }
 
 export interface Turn {
@@ -18,5 +19,7 @@ export interface Turn {
 }
 
 export interface SessionDetail extends Session {
+  query_count: number;
+  sources_used: string[];
   turns: Turn[];
 }

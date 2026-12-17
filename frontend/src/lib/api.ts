@@ -1,3 +1,5 @@
+import { createClient } from "@/lib/supabase";
+
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -11,24 +13,24 @@ export class ApiError extends Error {
   }
 }
 
-function getAuthToken(): string | null {
-  if (typeof window === "undefined") return null;
-  const match = document.cookie
-    .split("; ")
-    .find((c) => c.startsWith("sb-") && c.includes("-auth-token"));
-  if (!match) return null;
+/**
+ * Bearer header for the signed-in Supabase user, or `{}` when anonymous.
+ *
+ * Reads the session through the Supabase client rather than parsing the
+ * `sb-*-auth-token` cookie directly: `@supabase/ssr` base64-encodes and
+ * chunks that cookie, and `getSession()` also refreshes an expired token.
+ */
+export async function getAuthHeaders(): Promise<Record<string, string>> {
+  if (typeof window === "undefined") return {};
+  const supabase = createClient();
+  if (!supabase) return {};
   try {
-    const raw = decodeURIComponent(match.split("=").slice(1).join("="));
-    const parsed = JSON.parse(raw);
-    return (parsed as { access_token?: string }).access_token ?? null;
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token;
+    return token ? { Authorization: `Bearer ${token}` } : {};
   } catch {
-    return null;
+    return {};
   }
-}
-
-function buildAuthHeaders(): Record<string, string> {
-  const token = getAuthToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 export async function apiFetch<T>(
@@ -39,7 +41,7 @@ export async function apiFetch<T>(
     ...options,
     headers: {
       "Content-Type": "application/json",
-      ...buildAuthHeaders(),
+      ...(await getAuthHeaders()),
       ...options?.headers,
     },
   });
@@ -48,6 +50,9 @@ export async function apiFetch<T>(
     const body = await res.json().catch(() => ({ message: res.statusText }));
     throw new ApiError(res.status, body);
   }
+
+  // DELETE endpoints reply 204 with an empty body.
+  if (res.status === 204) return undefined as T;
 
   return res.json() as Promise<T>;
 }
@@ -59,7 +64,7 @@ export async function apiFetchBlob(
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers: {
-      ...buildAuthHeaders(),
+      ...(await getAuthHeaders()),
       ...options?.headers,
     },
   });

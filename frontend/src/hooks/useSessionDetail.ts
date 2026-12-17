@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useEffect, useRef } from "react";
 import { apiFetch } from "@/lib/api";
+import { toSessionDetail, type ApiSessionDetail } from "@/lib/sessions";
 import type { SessionDetail, Turn } from "@/types/session";
 import type { Citation } from "@/types/research";
 
@@ -163,10 +164,8 @@ export function useSessionDetail(
             shareToken,
           )}`
         : `/api/v1/sessions/${encodeURIComponent(id)}`;
-      const data = await apiFetch<SessionDetail>(
-        path,
-      );
-      setSession(data);
+      const data = await apiFetch<ApiSessionDetail>(path);
+      setSession(toSessionDetail(data));
     } catch {
       const mock = getMockSessionDetail(id);
       if (mock) {

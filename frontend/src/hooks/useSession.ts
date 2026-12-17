@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useEffect, useRef } from "react";
 import { apiFetch } from "@/lib/api";
+import { toSessions, type ApiSessionList } from "@/lib/sessions";
 import type { Session } from "@/types/session";
 
 const MOCK_SESSIONS: Session[] = [
@@ -91,8 +92,8 @@ export function useSession(): UseSessionReturn {
     setIsLoading(true);
     setError(null);
     try {
-      const data = await apiFetch<Session[]>("/api/v1/sessions");
-      setSessions(data);
+      const data = await apiFetch<ApiSessionList>("/api/v1/sessions");
+      setSessions(toSessions(data));
     } catch {
       setSessions(MOCK_SESSIONS);
     } finally {
@@ -128,7 +129,7 @@ export function useSession(): UseSessionReturn {
       try {
         await apiFetch(`/api/v1/sessions/${id}`, {
           method: "PATCH",
-          body: JSON.stringify({ title }),
+          body: JSON.stringify({ name: title }),
         });
       } catch {
         // mock fallback — just rename locally

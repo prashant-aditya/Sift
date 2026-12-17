@@ -3,6 +3,7 @@
 import { useRef, useState, useCallback } from "react";
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import { shouldUseMock, createMockResponse } from "@/lib/mock-sse";
+import { getAuthHeaders } from "@/lib/api";
 
 interface UseSSEOptions {
   url: string;
@@ -54,11 +55,14 @@ export function useSSE(options: UseSSEOptions): UseSSEReturn {
       if (shouldUseMock()) {
         res = createMockResponse();
       } else {
+        // Resolved per connection so retries pick up a refreshed token.
+        const authHeaders = await getAuthHeaders();
         res = await fetch(url, {
           method,
           headers: {
             "Content-Type": "application/json",
             Accept: "text/event-stream",
+            ...authHeaders,
             ...headers,
           },
           body: body ? JSON.stringify(body) : undefined,

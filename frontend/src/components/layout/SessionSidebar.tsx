@@ -196,9 +196,11 @@ function SessionItem({ session, onArchive, onNavigate }: SessionItemProps) {
             <span className="text-xs text-muted-foreground">
               {formatRelativeTime(session.updated_at)}
             </span>
-            <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
-              {session.query_count}
-            </Badge>
+            {session.query_count !== undefined && (
+              <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                {session.query_count}
+              </Badge>
+            )}
           </div>
         </div>
         <button

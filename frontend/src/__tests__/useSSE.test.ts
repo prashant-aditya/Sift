@@ -7,6 +7,12 @@ vi.mock("@/lib/mock-sse", () => ({
   createMockResponse: vi.fn(),
 }));
 
+const { getAuthHeaders } = vi.hoisted(() => ({
+  getAuthHeaders: vi.fn().mockResolvedValue({}),
+}));
+
+vi.mock("@/lib/api", () => ({ getAuthHeaders }));
+
 function createSSEStream(events: Array<{ event: string; data: string }>) {
   const encoder = new TextEncoder();
   const chunks = events
@@ -71,6 +77,35 @@ describe("useSSE", () => {
     expect(receivedEvents[1]).toEqual({
       event: "token",
       data: JSON.stringify({ content: "Hello" }),
+    });
+  });
+
+  it("sends the signed-in user's bearer token", async () => {
+    getAuthHeaders.mockResolvedValueOnce({ Authorization: "Bearer tok-123" });
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(createSSEStream([]), {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      }),
+    );
+    globalThis.fetch = fetchMock;
+
+    const { result } = renderHook(() =>
+      useSSE({
+        url: "http://localhost:8000/api/v1/research",
+        onEvent: vi.fn(),
+      }),
+    );
+
+    await act(async () => {
+      result.current.start();
+      await vi.advanceTimersByTimeAsync(100);
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({
+      Accept: "text/event-stream",
+      Authorization: "Bearer tok-123",
     });
   });
 
