@@ -172,6 +172,10 @@ export const SearchBar = forwardRef<HTMLTextAreaElement, SearchBarProps>(
         <div className="flex items-center gap-2">
           <span className="text-sm text-muted-foreground">Depth:</span>
           <Select
+            items={RESEARCH_DEPTHS.map((d) => ({
+              value: d,
+              label: d.charAt(0).toUpperCase() + d.slice(1),
+            }))}
             value={depth}
             onValueChange={(v) => setDepth(v as ResearchDepth)}
           >

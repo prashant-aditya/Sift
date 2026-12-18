@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import { addSessionCookie, runResearch, waitForAnswer } from "./helpers";
 
 test("home streams a cited answer in mock mode", async ({ page }) => {
+  test.skip(!!process.env.E2E_BASE_URL, "expects the canned mock answer");
   await page.goto("/");
   await runResearch(page, "How do large language models work?");
 

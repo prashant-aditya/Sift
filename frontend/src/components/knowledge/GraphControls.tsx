@@ -37,6 +37,15 @@ export function GraphControls({
     [types],
   );
 
+  // Lets the trigger show the session title rather than its id.
+  const sessionItems = useMemo(
+    () => [
+      { value: "__all__", label: "All sessions" },
+      ...sessions.map((s) => ({ value: s.id, label: s.title })),
+    ],
+    [sessions],
+  );
+
   const sliderMax = Math.max(1, Math.floor(maxMentions));
   const sliderValue = [Math.max(0, Math.min(sliderMax, value.minMentions))];
 
@@ -52,6 +61,7 @@ export function GraphControls({
       <div className="space-y-2">
         <Label className="text-xs text-muted-foreground">Session</Label>
         <Select
+          items={sessionItems}
           value={value.selectedSessionId ?? "__all__"}
           onValueChange={(v) =>
             onChange({

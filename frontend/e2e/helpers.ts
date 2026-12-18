@@ -20,3 +20,37 @@ export async function waitForAnswer(page: Page, text: string) {
     page.getByRole("region", { name: "Research results" }),
   ).toContainText(text, { timeout: 30_000 });
 }
+
+export const API_URL = process.env.E2E_API_URL ?? "http://localhost:8000";
+
+/**
+ * Real-backend runs: adds `Authorization: Bearer $E2E_API_TOKEN` to every API
+ * call, standing in for a Supabase login. The token is an HS256 JWT with a
+ * `sub` claim, signed with the backend's SUPABASE_JWT_SECRET.
+ */
+export async function signApiRequests(context: BrowserContext) {
+  const token = process.env.E2E_API_TOKEN;
+  if (!token) return;
+  await context.route(`${API_URL}/**`, async (route) => {
+    await route.continue({
+      headers: { ...route.request().headers(), authorization: `Bearer ${token}` },
+    });
+  });
+}
+
+/** Collects failed API calls and CORS/network errors; a live run expects none. */
+export function watchApiProblems(page: Page): string[] {
+  const problems: string[] = [];
+  page.on("response", (res) => {
+    if (res.url().startsWith(API_URL) && res.status() >= 400) {
+      problems.push(`${res.status()} ${res.request().method()} ${res.url()}`);
+    }
+  });
+  page.on("requestfailed", (req) => {
+    if (req.url().startsWith(API_URL)) problems.push(`failed ${req.url()}: ${req.failure()?.errorText}`);
+  });
+  page.on("console", (msg) => {
+    if (msg.type() === "error" && /CORS|Failed to fetch/i.test(msg.text())) problems.push(msg.text());
+  });
+  return problems;
+}

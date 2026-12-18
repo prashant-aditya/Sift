@@ -195,8 +195,15 @@ export function ShareDialog({
           <div className="text-xs font-medium text-muted-foreground">
             Access level
           </div>
-          <Select value={role} onValueChange={(v) => setRole(v as ShareRole)}>
-            <SelectTrigger className="w-full">
+          <Select
+            items={[
+              { value: "viewer", label: "Viewer" },
+              { value: "editor", label: "Editor" },
+            ]}
+            value={role}
+            onValueChange={(v) => setRole(v as ShareRole)}
+          >
+            <SelectTrigger className="w-full" aria-label="Access level">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
