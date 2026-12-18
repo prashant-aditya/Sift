@@ -8,6 +8,7 @@ yields structured SSE-compatible dicts consumed by ``EventSourceResponse``.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import time
@@ -17,6 +18,8 @@ from typing import Any, Optional
 from uuid import UUID
 
 from app.cache.redis_cache import ResearchCache
+from app.config import get_settings
+from app.core.prompts import NO_SOURCES_RESPONSE
 from app.core.query_analyzer import QueryAnalyzer
 from app.core.synthesizer import Synthesizer
 from app.db.vector_store import VectorStore
@@ -106,7 +109,12 @@ class ResearchOrchestrator:
         celery_app: Any | None = None,
         cache: ResearchCache | None = None,
         db_sessionmaker: Any | None = None,
+        knowledge_updater: Any | None = None,
     ) -> None:
+        self._knowledge_updater = knowledge_updater
+        # In-process knowledge updates still running (fallback when Celery is
+        # unavailable); held so they are not garbage-collected mid-flight.
+        self._background_tasks: set[asyncio.Task[Any]] = set()
         self._query_analyzer = query_analyzer
         self._source_registry = source_registry
         self._ingestion_pipeline = ingestion_pipeline
@@ -157,13 +165,15 @@ class ResearchOrchestrator:
         answer: str,
         citations: list[dict[str, Any]],
         metrics: dict[str, Any],
-    ) -> None:
+    ) -> str | None:
+        """Save the turn; returns its id, or ``None`` when nothing was saved."""
         if self._db_sessionmaker is None:
-            return
+            return None
         try:
             from app.db.models import ResearchTurn
 
             sid = UUID(session_id)
+            turn_id = uuid.uuid4()
             async with self._db_sessionmaker() as db:
                 if user_id is not None:
                     # Best-effort ownership attachment. If the session row does not
@@ -180,7 +190,7 @@ class ResearchOrchestrator:
 
                 db.add(
                     ResearchTurn(
-                        id=uuid.uuid4(),
+                        id=turn_id,
                         session_id=sid,
                         query=query,
                         answer=answer,
@@ -189,8 +199,79 @@ class ResearchOrchestrator:
                     )
                 )
                 await db.commit()
+            return str(turn_id)
         except Exception:
             logger.exception("Failed to persist research turn")
+            return None
+
+    def _schedule_knowledge_update(
+        self,
+        *,
+        turn_id: str | None,
+        user_id: UUID | None,
+        session_id: str,
+        query: str,
+        answer: str,
+    ) -> None:
+        """Queue entity extraction for a saved, signed-in turn.
+
+        Runs on the Celery ``ingestion`` queue; in-process when Celery is not
+        configured or the enqueue fails.  Never raises: the research response
+        has already been sent.
+        """
+        text = (answer or "").strip()
+        if (
+            user_id is None
+            or turn_id is None
+            or not text
+            or text == NO_SOURCES_RESPONSE.strip()
+            or not get_settings().knowledge_extraction_enabled
+        ):
+            return
+
+        kwargs = {
+            "user_id": str(user_id),
+            "session_id": session_id,
+            "query": query,
+            "answer": text,
+        }
+        with span("enqueue_knowledge_update") as step:
+            if self._celery_app is not None:
+                try:
+                    self._celery_app.signature(
+                        "workers.tasks.extract_knowledge",
+                        kwargs=kwargs,
+                        queue="ingestion",
+                    ).apply_async()
+                    step.set_attr(mode="celery")
+                    return
+                except Exception as exc:
+                    step.set_error(exc)
+                    logger.exception("Failed to enqueue knowledge update")
+
+            if self._knowledge_updater is None:
+                step.set_attr(mode="skipped")
+                return
+            step.set_attr(mode="inline")
+            # A fresh context: the request's trace may end before this does.
+            task = asyncio.get_running_loop().create_task(
+                self._run_knowledge_update(kwargs), context=contextvars.Context()
+            )
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
+
+    async def _run_knowledge_update(self, kwargs: dict[str, str]) -> None:
+        try:
+            await self._knowledge_updater.process_turn(**kwargs)
+        except Exception:
+            logger.exception(
+                "In-process knowledge update failed session=%s", kwargs["session_id"]
+            )
+
+    async def drain_background_tasks(self) -> None:
+        """Wait for in-process knowledge updates (tests and shutdown)."""
+        while self._background_tasks:
+            await asyncio.gather(*list(self._background_tasks))
 
     async def followup(
         self,
@@ -312,7 +393,7 @@ class ResearchOrchestrator:
                 cached_citations = cache_result.data.get("citations") or []
                 cached_answer = str(cache_result.data.get("answer") or "")
                 cached_sources_used = int(cache_result.data.get("sources_used") or 0)
-                await self._persist_turn(
+                turn_id = await self._persist_turn(
                     session_id=session_id,
                     user_id=user_id,
                     query=query,
@@ -329,6 +410,13 @@ class ResearchOrchestrator:
                     session_id=session_id, cached=cache_result.data
                 ):
                     yield ev
+                self._schedule_knowledge_update(
+                    turn_id=turn_id,
+                    user_id=user_id,
+                    session_id=session_id,
+                    query=query,
+                    answer=cached_answer,
+                )
                 return
 
             if cache_result is not None and not cache_result.is_fresh:
@@ -336,7 +424,7 @@ class ResearchOrchestrator:
                 cached_citations = cache_result.data.get("citations") or []
                 cached_answer = str(cache_result.data.get("answer") or "")
                 cached_sources_used = int(cache_result.data.get("sources_used") or 0)
-                await self._persist_turn(
+                turn_id = await self._persist_turn(
                     session_id=session_id,
                     user_id=user_id,
                     query=query,
@@ -354,6 +442,13 @@ class ResearchOrchestrator:
                     session_id=session_id, cached=cache_result.data
                 ):
                     yield ev
+                self._schedule_knowledge_update(
+                    turn_id=turn_id,
+                    user_id=user_id,
+                    session_id=session_id,
+                    query=query,
+                    answer=cached_answer,
+                )
 
                 if self._celery_app is not None:
                     with span("enqueue_refresh"):
@@ -573,7 +668,7 @@ class ResearchOrchestrator:
         if source_errors:
             complete_data["errors"] = source_errors
         yield _sse_event("complete", complete_data)
-        await self._persist_turn(
+        turn_id = await self._persist_turn(
             session_id=session_id,
             user_id=user_id,
             query=query,
@@ -588,6 +683,13 @@ class ResearchOrchestrator:
                 "duration_ms": int((time.perf_counter() - start) * 1000),
                 "pipeline_query_augmented": pipeline_query != query,
             },
+        )
+        self._schedule_knowledge_update(
+            turn_id=turn_id,
+            user_id=user_id,
+            session_id=session_id,
+            query=query,
+            answer=full_answer,
         )
 
         # --- Cache store (Tier 1 + Tier 2) ---

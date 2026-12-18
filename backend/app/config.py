@@ -37,6 +37,18 @@ class Settings(BaseSettings):
     chunk_size: int = 512
     chunk_overlap: int = 64
 
+    # Base URL of the web app; share links point here.
+    frontend_url: str = "http://localhost:3000"
+    # Directory scanned for custom source plugins at startup.
+    plugins_dir: str = "plugins"
+    # Extract entities/relationships into the knowledge graph after each
+    # signed-in research turn.
+    knowledge_extraction_enabled: bool = True
+    # Deep-mode agents: the ReAct iteration budget, and how long the
+    # coordinator waits for each specialist agent.
+    agent_max_iterations: int = 8
+    agent_specialist_timeout_s: int = 45
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

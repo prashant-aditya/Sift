@@ -124,6 +124,7 @@ def _build_orchestrator(
         db_sessionmaker=db_sessionmaker
         if db_sessionmaker is not None
         else getattr(state, "db_sessionmaker", None),
+        knowledge_updater=getattr(state, "knowledge_updater", None),
     )
 
 

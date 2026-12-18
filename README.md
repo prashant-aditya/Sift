@@ -2301,6 +2301,16 @@ Deliverable:            Deliverable:            Deliverable:            Delivera
 
 **Phase Deliverable:** Full knowledge operating system — research, remember, connect, share, export, schedule.
 
+### Implementation notes (Phases 3–4)
+
+Where the build differs from the plan below:
+
+- **LLM provider:** Gemini or NVIDIA (`LLM_PROVIDER`), not Groq. New features call one shared client, `app/core/llm.py` (`LLMClient.generate_json`); a truncated JSON reply keeps its complete items.
+- **Storage types:** `JSON` columns instead of Postgres `ARRAY`, so SQLite works in development. Session ids are UUIDs.
+- **Extra table:** `knowledge_entity_sessions` links entities to the sessions that mentioned them (used for session graphs and entity detail).
+- **Extraction timing:** entity extraction runs after the answer has streamed, as the Celery task `workers.tasks.extract_knowledge` (ingestion queue), so it adds no time to the research response. It only runs for signed-in users; turn it off with `KNOWLEDGE_EXTRACTION_ENABLED=false`.
+- **Migration fix:** `0002_turn_compressed_context` adds a column the model already declared but no migration created; `tests/test_db/test_migrations.py` now checks migrations against the models.
+
 ---
 
 ### Sprint 7 — Entity Extraction + KG Foundation (Week 7)
@@ -2309,18 +2319,18 @@ Deliverable:            Deliverable:            Deliverable:            Delivera
 
 **Owner:** Backend Engineer | **Files:** `knowledge/entities.py` | **Duration:** 3 days
 
-- [ ] **CP-3.1.1** Implement `EntityExtractor` using Groq LLM:
+- [x] **CP-3.1.1** Implement `EntityExtractor` using Groq LLM:
   - Entity types: technology, concept, organization, person, protocol, algorithm, library, service, pattern
   - Relationship types: compared_with, depends_on, implements, alternative_to, part_of, used_by, supersedes, extends, conflicts_with
   - Output: JSON with `entities[]` and `relationships[]` arrays
-- [ ] **CP-3.1.2** Define `Entity` and `Relationship` Pydantic models with all fields
-- [ ] **CP-3.1.3** Entity normalization pipeline:
+- [x] **CP-3.1.2** Define `Entity` and `Relationship` Pydantic models with all fields
+- [x] **CP-3.1.3** Entity normalization pipeline:
   - Lowercase all names
   - Resolve aliases ("Apache Kafka" → "kafka", "K8s" → "kubernetes")
   - Merge duplicates across sessions
   - Increment `mention_count` on re-encounter
-- [ ] **CP-3.1.4** Integrate into orchestrator: run entity extraction on every synthesized answer
-- [ ] **CP-3.1.5** Write tests: extraction from sample answer, alias resolution, deduplication, malformed LLM JSON
+- [x] **CP-3.1.4** Integrate into orchestrator: run entity extraction on every synthesized answer
+- [x] **CP-3.1.5** Write tests: extraction from sample answer, alias resolution, deduplication, malformed LLM JSON
 
 **Checkpoint Review:**
 - Entities and relationships extracted from every research synthesis
@@ -2333,17 +2343,17 @@ Deliverable:            Deliverable:            Deliverable:            Delivera
 
 **Owner:** Backend Engineer | **Files:** `knowledge/graph.py`, `db/models.py` (extend) | **Duration:** 2 days
 
-- [ ] **CP-3.2.1** Add SQLAlchemy models: `KnowledgeEntity` (with unique constraint on user_id + name), `KnowledgeRelationship`
-- [ ] **CP-3.2.2** Generate Alembic migration for new tables
-- [ ] **CP-3.2.3** Implement `KnowledgeGraph` service:
+- [x] **CP-3.2.1** Add SQLAlchemy models: `KnowledgeEntity` (with unique constraint on user_id + name), `KnowledgeRelationship`
+- [x] **CP-3.2.2** Generate Alembic migration for new tables
+- [x] **CP-3.2.3** Implement `KnowledgeGraph` service:
   - `add_entities()` — upsert (create or increment mention_count + update last_seen)
   - `add_relationships()` — resolve entity names to IDs, insert
   - `get_entity_graph()` — entity + 1-hop connections
   - `get_session_graph()` — all entities/relationships from a session
   - `get_full_graph()` — user's complete knowledge graph
   - `search_entities()` — full-text search on names, aliases, descriptions
-- [ ] **CP-3.2.4** Integrate graph updates into orchestrator post-synthesis
-- [ ] **CP-3.2.5** Write tests: CRUD operations, deduplication, graph traversal queries
+- [x] **CP-3.2.4** Integrate graph updates into orchestrator post-synthesis
+- [x] **CP-3.2.5** Write tests: CRUD operations, deduplication, graph traversal queries
 
 **Checkpoint Review:**
 - Entities and relationships stored in PostgreSQL

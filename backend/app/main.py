@@ -19,6 +19,9 @@ from app.db.session import create_engine, create_sessionmaker
 from app.db.vector_store import VectorStore
 from app.ingestion.embedder import EmbeddingGenerator
 from app.ingestion.pipeline import IngestionPipeline
+from app.knowledge.entities import EntityExtractor
+from app.knowledge.graph import KnowledgeGraph
+from app.knowledge.updater import KnowledgeUpdater
 from app.middleware.request_context import RequestContextMiddleware
 from app.observability import install as install_observability
 from app.observability.fastapi_hooks import (
@@ -71,6 +74,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     db_engine = create_engine(settings)
     app.state.db_engine = db_engine
     app.state.db_sessionmaker = create_sessionmaker(db_engine)
+    app.state.knowledge_updater = KnowledgeUpdater(
+        EntityExtractor(), KnowledgeGraph(app.state.db_sessionmaker)
+    )
 
     logger.info(
         "Starting Sift backend — chroma_dir=%s, llm=%s, sources=%s",

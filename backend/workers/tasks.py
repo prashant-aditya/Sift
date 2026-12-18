@@ -272,3 +272,50 @@ def refresh_research(  # type: ignore[no-untyped-def]
         return {"ok": True, "sources_used": len(flat)}
 
     return _run_async(_run())
+
+
+@celery_app.task(
+    name="workers.tasks.extract_knowledge",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=5,
+    soft_time_limit=60,
+    time_limit=90,
+)
+def extract_knowledge(  # type: ignore[no-untyped-def]
+    self,
+    *,
+    user_id: str,
+    session_id: str,
+    query: str,
+    answer: str,
+) -> dict[str, Any]:
+    """Extract entities/relationships from one answer into the user's graph.
+
+    LLM or database errors are retried; malformed model output just yields
+    an empty update.
+    """
+    from app.db.session import create_engine, create_sessionmaker
+    from app.knowledge.entities import EntityExtractor
+    from app.knowledge.graph import KnowledgeGraph
+    from app.knowledge.updater import KnowledgeUpdater
+
+    annotate(session_id=session_id)
+
+    async def _run() -> dict[str, Any]:
+        engine = create_engine(get_settings())
+        try:
+            updater = KnowledgeUpdater(
+                EntityExtractor(), KnowledgeGraph(create_sessionmaker(engine))
+            )
+            return await updater.process_turn(
+                user_id=user_id, session_id=session_id, query=query, answer=answer
+            )
+        finally:
+            await engine.dispose()
+
+    try:
+        return _run_async(_run())
+    except Exception as exc:
+        logger.exception("extract_knowledge failed session=%s", session_id)
+        raise self.retry(exc=exc)
