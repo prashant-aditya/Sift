@@ -24,6 +24,24 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+DEFAULT_SESSION_NAME = "Untitled session"
+_SESSION_TITLE_MAX = 80
+
+
+def session_title_from_query(query: str) -> str:
+    """A session title from its first question: whitespace collapsed,
+    cut at a word boundary to 80 characters."""
+    text = " ".join(str(query or "").split())
+    if not text:
+        return DEFAULT_SESSION_NAME
+    if len(text) <= _SESSION_TITLE_MAX:
+        return text
+    cut = text[: _SESSION_TITLE_MAX - 1]
+    if " " in cut[40:]:
+        cut = cut[: cut.rindex(" ")]
+    return cut.rstrip(" ,;:-") + "\u2026"
+
+
 class Base(DeclarativeBase):
     pass
 
@@ -59,7 +77,7 @@ class ResearchSession(Base, TimestampMixin):
     )
 
     name: Mapped[str] = mapped_column(
-        String(255), default="Untitled session", nullable=False
+        String(255), default=DEFAULT_SESSION_NAME, nullable=False
     )
     status: Mapped[str] = mapped_column(
         String(32), default="active", index=True, nullable=False

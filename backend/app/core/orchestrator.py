@@ -14,6 +14,7 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncGenerator
+from datetime import datetime, timezone
 from typing import Any, Optional
 from uuid import UUID
 
@@ -22,6 +23,7 @@ from app.config import get_settings
 from app.core.prompts import NO_SOURCES_RESPONSE
 from app.core.query_analyzer import QueryAnalyzer
 from app.core.synthesizer import Synthesizer
+from app.db.models import DEFAULT_SESSION_NAME, session_title_from_query
 from app.db.vector_store import VectorStore
 from app.db.vector_store import RetrievedChunk
 from app.ingestion.chunker import Chunk
@@ -175,18 +177,22 @@ class ResearchOrchestrator:
             sid = UUID(session_id)
             turn_id = uuid.uuid4()
             async with self._db_sessionmaker() as db:
-                if user_id is not None:
-                    # Best-effort ownership attachment. If the session row does not
-                    # exist yet, it will be created by _persist_session().
-                    try:
-                        from app.db.models import ResearchSession
+                # Best-effort session updates: ownership, a title from the first
+                # question, and activity time. If the session row does not exist
+                # yet, it will be created by _persist_session().
+                try:
+                    from app.db.models import ResearchSession
 
-                        session = await db.get(ResearchSession, sid)
-                        if session is not None and session.user_id is None:
+                    session = await db.get(ResearchSession, sid)
+                    if session is not None:
+                        if user_id is not None and session.user_id is None:
                             session.user_id = user_id
-                    except Exception:
-                        # Never block the request on a failed ownership update.
-                        pass
+                        if session.name in ("", DEFAULT_SESSION_NAME):
+                            session.name = session_title_from_query(query)
+                        session.updated_at = datetime.now(timezone.utc)
+                except Exception:
+                    # Never block the request on a failed session update.
+                    pass
 
                 db.add(
                     ResearchTurn(

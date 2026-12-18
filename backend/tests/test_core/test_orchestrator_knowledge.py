@@ -15,7 +15,13 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.cache.redis_cache import CacheResult
 from app.core.orchestrator import ResearchOrchestrator
 from app.core.prompts import NO_SOURCES_RESPONSE
-from app.db.models import Base, ResearchTurn, User
+from app.db.models import (
+    Base,
+    ResearchSession,
+    ResearchTurn,
+    User,
+    session_title_from_query,
+)
 from app.db.session import create_sessionmaker
 from app.db.vector_store import RetrievedChunk
 from app.ingestion.chunker import Chunk
@@ -148,6 +154,61 @@ def _cache(answer: str, *, fresh: bool):
         )
     )
     return cache
+
+
+class TestSessionTitle:
+    def test_title_comes_from_the_question(self):
+        assert (
+            session_title_from_query("  Kafka\n vs   RabbitMQ? ")
+            == "Kafka vs RabbitMQ?"
+        )
+        assert session_title_from_query("") == "Untitled session"
+
+    def test_long_questions_are_cut_at_a_word(self):
+        query = "How does PostgreSQL MVCC handle concurrent updates " * 4
+        title = session_title_from_query(query)
+        assert len(title) <= 80
+        assert title.endswith("\u2026")
+        assert query.startswith(title[:-1])
+        assert not title[:-1].endswith(" ")
+
+    async def test_first_question_names_the_session(self, db):
+        orch = _orchestrator(sm=db.sm)
+        events = await _run(orch, user_id=db.user_id)
+        async with db.sm() as session:
+            saved = await session.get(ResearchSession, UUID(_session_id(events)))
+        assert saved.name == "Kafka vs RabbitMQ?"
+
+    async def test_follow_ups_keep_the_title_and_update_activity(self, db):
+        orch = _orchestrator(sm=db.sm)
+        sid = str(uuid4())
+        await orch._persist_session(sid, user_id=db.user_id)
+        for query in ("first question", "second question"):
+            await orch._persist_turn(
+                session_id=sid,
+                user_id=db.user_id,
+                query=query,
+                answer="a",
+                citations=[],
+                metrics={},
+            )
+            async with db.sm() as session:
+                saved = await session.get(ResearchSession, UUID(sid))
+            stamp = saved.updated_at
+        assert saved.name == "first question"
+        assert stamp is not None
+
+    async def test_a_renamed_session_keeps_its_name(self, db):
+        orch = _orchestrator(sm=db.sm)
+        sid = uuid4()
+        async with db.sm() as session:
+            session.add(ResearchSession(id=sid, user_id=db.user_id, name="My notes"))
+            await session.commit()
+        await orch._persist_turn(
+            session_id=str(sid), query="q", answer="a", citations=[], metrics={}
+        )
+        async with db.sm() as session:
+            assert (await session.get(ResearchSession, sid)).name == "My notes"
 
 
 class TestPersistTurn:

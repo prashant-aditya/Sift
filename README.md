@@ -2315,6 +2315,7 @@ Where the build differs from the plan below:
   - Drops passages with similarity below 0.2, and keeps one copy of a passage stored under several chunk ids.
   - The ×1.2 boost applies to passages that name an entity from the query as a whole word (by name or alias).
   - A turn answered from the shared cache stores no passages of its own, so recall reaches that research through the session that originally ran the search.
+- **Session titles:** a new session is named after its first question (whitespace collapsed, cut at a word to 80 characters); a session the user renamed keeps its name. Each saved turn also updates the session's `updated_at`.
 - **Extra knowledge endpoints:**
   - `GET /api/v1/knowledge` lists the user's most-mentioned entities.
   - `GET /api/v1/knowledge/connections?from=&to=` returns up to 5 shortest paths of at most 4 hops (`find_connections`).
