@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes.health import router as health_router
+from app.api.routes.knowledge import router as knowledge_router
 from app.api.routes.research import router as research_router
 from app.api.routes.sessions import router as sessions_router
 from app.api.routes.traces import router as traces_router
@@ -121,6 +122,7 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(health_router)
+    app.include_router(knowledge_router)
     app.include_router(research_router)
     app.include_router(sessions_router)
     app.include_router(traces_router)

@@ -446,6 +446,28 @@ class KnowledgeGraph:
             for node, (score, _) in zip(nodes, top)
         ]
 
+    async def load_nodes(
+        self, *, user_id: UUID, ids: Iterable[UUID]
+    ) -> dict[UUID, GraphNode]:
+        """Graph nodes for the given entity ids (unknown ids are skipped)."""
+        async with self._sessionmaker() as db:
+            rows = await self._load_entities(db, user_id, ids)
+            nodes = await self._to_nodes(db, rows)
+        return {UUID(n.id): n for n in nodes}
+
+    async def list_relationships(self, *, user_id: UUID) -> list[KnowledgeRelationship]:
+        """Every relationship row in the user's graph (all sessions)."""
+        async with self._sessionmaker() as db:
+            return list(
+                (
+                    await db.execute(
+                        select(KnowledgeRelationship).where(
+                            KnowledgeRelationship.user_id == user_id
+                        )
+                    )
+                ).scalars()
+            )
+
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------

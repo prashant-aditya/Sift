@@ -2310,6 +2310,18 @@ Where the build differs from the plan below:
 - **Extra table:** `knowledge_entity_sessions` links entities to the sessions that mentioned them (used for session graphs and entity detail).
 - **Extraction timing:** entity extraction runs after the answer has streamed, as the Celery task `workers.tasks.extract_knowledge` (ingestion queue), so it adds no time to the research response. It only runs for signed-in users; turn it off with `KNOWLEDGE_EXTRACTION_ENABLED=false`.
 - **Migration fix:** `0002_turn_compressed_context` adds a column the model already declared but no migration created; `tests/test_db/test_migrations.py` now checks migrations against the models.
+- **Recall details** (`app/knowledge/memory.py`):
+  - Searches the user's 50 most recently active sessions that aren't archived. A session's age comes from its latest turn.
+  - Drops passages with similarity below 0.2, and keeps one copy of a passage stored under several chunk ids.
+  - The ×1.2 boost applies to passages that name an entity from the query as a whole word (by name or alias).
+  - A turn answered from the shared cache stores no passages of its own, so recall reaches that research through the session that originally ran the search.
+- **Extra knowledge endpoints:**
+  - `GET /api/v1/knowledge` lists the user's most-mentioned entities.
+  - `GET /api/v1/knowledge/connections?from=&to=` returns up to 5 shortest paths of at most 4 hops (`find_connections`).
+  - `GET /api/v1/knowledge/entities/{name}` returns `{entity, graph, timeline}`; aliases resolve, so `Apache Kafka` finds `kafka`.
+- **Measured speed:**
+  - Tests: graph endpoints answer in under 500 ms with 200 entities, and recall in under 2 s across 20 sessions × 50 passages.
+  - Live dev stack: about 20–40 ms for graph and entity endpoints, and about 80 ms for recall.
 
 ---
 
@@ -2378,16 +2390,16 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Lead | **Files:** `knowledge/memory.py`, `api/routes/knowledge.py` | **Duration:** 3 days
 
-- [ ] **CP-3.3.1** Implement `KnowledgeMemory` service:
+- [x] **CP-3.3.1** Implement `KnowledgeMemory` service:
   - `recall(user_id, query)` — embed query → search ALL user's session collections in ChromaDB → search KG entities → combine with graph-connected chunk boost → apply temporal weighting
   - `find_connections(user_id, entity_a, entity_b)` — graph shortest-path between entities
   - `get_timeline(user_id, entity)` — chronological view of research on an entity
-- [ ] **CP-3.3.2** Implement temporal weighting: `score *= exp(-0.01 * days_since_research)`, override with `?recency=off`
-- [ ] **CP-3.3.3** Implement API endpoints:
+- [x] **CP-3.3.2** Implement temporal weighting: `score *= exp(-0.01 * days_since_research)`, override with `?recency=off`
+- [x] **CP-3.3.3** Implement API endpoints:
   - `GET /api/v1/knowledge/search?q={query}&limit=10` — search persistent knowledge base
   - `GET /api/v1/knowledge/recall?q={query}&limit=10&recency=on` — cross-session recall
   - `GET /api/v1/sessions/{id}/graph` — knowledge graph for a session
-- [ ] **CP-3.3.4** Write tests: recall finds past session chunks, temporal weighting boosts recent, connection path finding
+- [x] **CP-3.3.4** Write tests: recall finds past session chunks, temporal weighting boosts recent, connection path finding
 
 **Checkpoint Review:**
 - "What did I research about X?" returns relevant findings from past sessions
@@ -2400,9 +2412,9 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Engineer | **Duration:** 2 days
 
-- [ ] **CP-3.4.1** `GET /api/v1/sessions/{id}/graph` — session knowledge graph (nodes + edges)
-- [ ] **CP-3.4.2** `GET /api/v1/knowledge/graph` — full user knowledge graph
-- [ ] **CP-3.4.3** `GET /api/v1/knowledge/entities/{name}` — entity detail + neighborhood
+- [x] **CP-3.4.1** `GET /api/v1/sessions/{id}/graph` — session knowledge graph (nodes + edges)
+- [x] **CP-3.4.2** `GET /api/v1/knowledge/graph` — full user knowledge graph
+- [x] **CP-3.4.3** `GET /api/v1/knowledge/entities/{name}` — entity detail + neighborhood
 
 **Checkpoint Review:**
 - Graph endpoints return properly structured node/edge JSON
