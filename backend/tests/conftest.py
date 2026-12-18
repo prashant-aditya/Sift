@@ -16,6 +16,23 @@ def _reset_settings_cache():
 
 
 @pytest.fixture(autouse=True)
+def _isolate_settings_env(monkeypatch):
+    """``Settings`` comes from its defaults unless a test sets a value.
+
+    Docker Compose loads the developer's ``.env`` into the process
+    environment, and ``Settings`` also reads ``./.env``; either would make
+    tests depend on local configuration (e.g. ``LLM_PROVIDER=nvidia``).
+    """
+    from app.config import Settings
+
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    for name, field in Settings.model_fields.items():
+        monkeypatch.delenv(name.upper(), raising=False)
+        if isinstance(field.validation_alias, str):
+            monkeypatch.delenv(field.validation_alias, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_traces(tmp_path, monkeypatch):
     """Tracing is off unless a test turns it on, and never writes to ./logs.
 
