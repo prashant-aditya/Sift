@@ -10,6 +10,7 @@ from app.config import get_settings
 from app.db.vector_store import VectorStore
 from app.ingestion.embedder import EmbeddingGenerator
 from app.ingestion.pipeline import IngestionPipeline
+from app.observability import set_summary, span
 from app.sources.base import SourceResult
 from workers.celery_app import celery_app
 
@@ -68,6 +69,7 @@ def process_results(  # type: ignore[no-untyped-def]
             except Exception as exc:
                 errors.append(f"{src}: invalid_result_payload ({exc})")
 
+    set_summary(flat_results=len(flat), source_errors=len(errors))
     if not flat:
         return {
             "session_id": session_id,
@@ -93,7 +95,10 @@ def process_results(  # type: ignore[no-untyped-def]
 
     store = _build_vector_store()
     collection_name = VectorStore.collection_name_for_session(session_id)
-    upserted = store.upsert_chunks(collection_name, chunks)
+    with span("vector_store.upsert", collection=collection_name) as upsert:
+        upserted = store.upsert_chunks(collection_name, chunks)
+        upsert.set_attr(upserted=upserted)
+    set_summary(chunks=len(chunks))
     logger.info("Chord callback upserted=%d session=%s", upserted, session_id)
 
     chunks_payload = [c.model_dump(exclude={"embedding"}) for c in chunks]

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from app.db.vector_store import RetrievedChunk
 from app.ingestion.chunker import Chunk
+from app.observability import annotate, traced
 from app.retrieval.bm25 import BM25Index
 from app.retrieval.dense import DenseRetriever
 
@@ -62,6 +63,7 @@ class HybridRetriever:
     dense_top_k: int = 50
     max_per_source: int = 3
 
+    @traced("hybrid_retrieve", inputs=("query", "top_k"), output=False)
     async def retrieve(
         self,
         *,
@@ -88,6 +90,11 @@ class HybridRetriever:
             top_k=self.dense_top_k,
         )
         dense_ranked_ids = [rc.chunk.chunk_id for rc in dense_results]
+        annotate(
+            corpus=len(chunks),
+            bm25_hits=len(bm25_ranked_ids),
+            dense_hits=len(dense_ranked_ids),
+        )
 
         by_id: dict[str, Chunk] = {c.chunk_id: c for c in chunks}
 
@@ -102,11 +109,13 @@ class HybridRetriever:
                 for idx, cid in enumerate(bm25_ranked_ids)
                 if cid in by_id
             ]
+            annotate(mode="bm25_only")
             return _enforce_source_diversity(
                 ranked, top_k=top_k, max_per_source=self.max_per_source
             )
 
         if not bm25_ranked_ids and dense_results:
+            annotate(mode="dense_only")
             return _enforce_source_diversity(
                 dense_results, top_k=top_k, max_per_source=self.max_per_source
             )
@@ -133,6 +142,8 @@ class HybridRetriever:
                 )
             )
 
-        return _enforce_source_diversity(
+        selected = _enforce_source_diversity(
             fused_ranked, top_k=top_k, max_per_source=self.max_per_source
         )
+        annotate(mode="rrf", fused=len(fused_ranked), returned=len(selected))
+        return selected

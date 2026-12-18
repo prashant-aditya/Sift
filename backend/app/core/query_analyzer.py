@@ -18,6 +18,7 @@ from google.genai import types
 
 from app.config import get_settings
 from app.core.prompts import DECOMPOSITION_SYSTEM_PROMPT
+from app.observability import annotate, llm_call, traced
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,7 @@ class QueryAnalyzer:
             genai.Client(api_key=self._api_key) if self._provider != "nvidia" else None
         )
 
+    @traced("decompose_query", inputs=("query",))
     async def decompose(self, query: str) -> list[str]:
         """Break *query* into a list of focused sub-queries.
 
@@ -70,18 +72,27 @@ class QueryAnalyzer:
         if self._provider == "nvidia":
             raw = await self._decompose_via_nvidia(query)
         else:
-            response = await self._client.aio.models.generate_content(  # type: ignore[union-attr]
+            with llm_call(
+                provider="google",
                 model=self._model,
-                contents=query,
-                config=types.GenerateContentConfig(
-                    system_instruction=DECOMPOSITION_SYSTEM_PROMPT,
-                    temperature=DEFAULT_TEMPERATURE,
-                ),
-            )
+                role="decompose",
+                system=DECOMPOSITION_SYSTEM_PROMPT,
+                prompt=query,
+                temperature=DEFAULT_TEMPERATURE,
+            ):
+                response = await self._client.aio.models.generate_content(  # type: ignore[union-attr]
+                    model=self._model,
+                    contents=query,
+                    config=types.GenerateContentConfig(
+                        system_instruction=DECOMPOSITION_SYSTEM_PROMPT,
+                        temperature=DEFAULT_TEMPERATURE,
+                    ),
+                )
             raw = (response.text or "").strip()
         logger.debug("QueryAnalyzer raw response: %s", raw)
 
         sub_queries = self._parse_response(raw, original_query=query)
+        annotate(sub_queries=len(sub_queries[:MAX_SUB_QUERIES]))
         return sub_queries[:MAX_SUB_QUERIES]
 
     async def _decompose_via_nvidia(self, query: str) -> str:
@@ -97,10 +108,18 @@ class QueryAnalyzer:
             "stream": False,
         }
 
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            resp = await client.post(url, json=payload, headers=headers)
-            resp.raise_for_status()
-            data = resp.json()
+        with llm_call(
+            provider="nvidia",
+            model=self._model,
+            role="decompose",
+            messages=payload["messages"],
+            temperature=DEFAULT_TEMPERATURE,
+        ) as call:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                resp = await client.post(url, json=payload, headers=headers)
+                resp.raise_for_status()
+                data = resp.json()
+            call.record_response(data)
             return (
                 ((data.get("choices") or [{}])[0].get("message") or {})
                 .get("content", "")

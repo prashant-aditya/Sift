@@ -13,6 +13,7 @@ from app.core.synthesizer import Synthesizer
 from app.db.vector_store import VectorStore
 from app.ingestion.embedder import EmbeddingGenerator
 from app.ingestion.pipeline import IngestionPipeline
+from app.observability import annotate, set_summary, span
 from app.resilience.circuit_breaker import CircuitBreaker, CircuitOpenError
 from app.resilience.rate_limiter import TokenBucketRateLimiter
 from app.resilience.retry import RetryError, with_retry
@@ -108,9 +109,20 @@ def search_source(  # type: ignore[no-untyped-def]
 
             flat: list[SourceResult] = []
             error: str | None = None
+            annotate(
+                source=source_name,
+                resilience="redis" if circuit_breaker is not None else "none",
+            )
             for q in sub_queries:
                 try:
-                    flat.extend(await _search_once(q))
+                    with span(
+                        f"search:{source_name}",
+                        inputs={"query": q, "max_results": max_results},
+                    ) as step:
+                        found = await _search_once(q)
+                        step.set_attr(results=len(found))
+                        step.set_output(titles=[r.title for r in found])
+                    flat.extend(found)
                 except CircuitOpenError as exc:
                     logger.warning(
                         "circuit open source=%s retry_after=%ss",
@@ -135,6 +147,7 @@ def search_source(  # type: ignore[no-untyped-def]
             return flat, error
 
         all_results, error = _run_async(_run())
+        set_summary(source=source_name, results=len(all_results), error=error)
 
         payload = [r.model_dump() for r in all_results]
         return {"source": source_name, "results": payload, "error": error}
@@ -191,13 +204,19 @@ def refresh_research(  # type: ignore[no-untyped-def]
         flat: list[SourceResult] = []
         for adapter in adapters:
             for sq in sub_queries:
-                try:
-                    results = await adapter.search(sq, max_results=5)
-                    flat.extend(results)
-                except Exception:
-                    logger.exception(
-                        "refresh_research search failed source=%s", adapter.name
-                    )
+                with span(
+                    f"search:{adapter.name}", inputs={"query": sq, "max_results": 5}
+                ) as step:
+                    try:
+                        results = await adapter.search(sq, max_results=5)
+                        step.set_attr(results=len(results))
+                        flat.extend(results)
+                    except Exception as exc:
+                        step.set_error(exc)
+                        logger.exception(
+                            "refresh_research search failed source=%s", adapter.name
+                        )
+        set_summary(sources_used=len(flat), sub_queries=len(sub_queries))
 
         if not flat:
             await cache.set_research(
@@ -215,7 +234,8 @@ def refresh_research(  # type: ignore[no-untyped-def]
         # Store to a deterministic session collection keyed by query_hash.
         session_id = f"cache_{query_hash[:12]}"
         collection_name = VectorStore.collection_name_for_session(session_id)
-        store.upsert_chunks(collection_name, chunks)
+        with span("vector_store.upsert", collection=collection_name) as upsert:
+            upsert.set_attr(upserted=store.upsert_chunks(collection_name, chunks))
 
         relevant = await retriever.retrieve(
             query=query, session_id=session_id, chunks=chunks, top_k=15

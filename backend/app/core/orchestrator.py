@@ -24,6 +24,7 @@ from app.db.vector_store import RetrievedChunk
 from app.ingestion.chunker import Chunk
 from app.ingestion.embedder import EmbeddingGenerator
 from app.ingestion.pipeline import IngestionPipeline
+from app.observability import annotate, annotate_trace, set_summary, span, traced
 from app.retrieval.dense import DenseRetriever
 from app.retrieval.hybrid_retriever import HybridRetriever
 from app.sources.base import SourceAdapter, SourceResult
@@ -119,6 +120,7 @@ class ResearchOrchestrator:
             dense=DenseRetriever(vector_store=vector_store, embedder=embedder)
         )
 
+    @traced("db.persist_session", inputs=("session_id",), output=False)
     async def _persist_session(
         self, session_id: str, *, user_id: UUID | None = None
     ) -> None:
@@ -145,6 +147,7 @@ class ResearchOrchestrator:
         except Exception:
             logger.exception("Failed to persist research session")
 
+    @traced("db.persist_turn", inputs=("session_id", "metrics"), output=False)
     async def _persist_turn(
         self,
         *,
@@ -286,15 +289,26 @@ class ResearchOrchestrator:
         config = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["standard"])
         query_hash = ResearchCache.hash_query(pipeline_query)
         start = time.perf_counter()
+        # query: the runs list title in Traces-ui (the full text is in the root
+        # span's inputs).
+        annotate_trace(session_id=session_id, depth=depth, query=str(query or "")[:160])
+        set_summary(depth=depth, cached=False)
 
         # --- Cache check (Tier 1) ---
         if enable_cache and self._cache is not None:
-            try:
-                cache_result = await self._cache.get_research(query_hash)
-            except Exception:
-                cache_result = None
+            with span("cache_lookup", query_hash=query_hash[:16]) as lookup:
+                try:
+                    cache_result = await self._cache.get_research(query_hash)
+                except Exception as exc:
+                    lookup.set_attr(cache_error=f"{type(exc).__name__}: {exc}")
+                    cache_result = None
+                lookup.set_attr(
+                    hit=cache_result is not None,
+                    fresh=bool(cache_result is not None and cache_result.is_fresh),
+                )
 
             if cache_result is not None and cache_result.is_fresh:
+                set_summary(cached=True)
                 cached_citations = cache_result.data.get("citations") or []
                 cached_answer = str(cache_result.data.get("answer") or "")
                 cached_sources_used = int(cache_result.data.get("sources_used") or 0)
@@ -318,6 +332,7 @@ class ResearchOrchestrator:
                 return
 
             if cache_result is not None and not cache_result.is_fresh:
+                set_summary(cached=True, stale=True)
                 cached_citations = cache_result.data.get("citations") or []
                 cached_answer = str(cache_result.data.get("answer") or "")
                 cached_sources_used = int(cache_result.data.get("sources_used") or 0)
@@ -341,24 +356,26 @@ class ResearchOrchestrator:
                     yield ev
 
                 if self._celery_app is not None:
-                    try:
-                        self._celery_app.signature(
-                            "workers.tasks.refresh_research",
-                            kwargs={
-                                "query_hash": query_hash,
-                                "query": pipeline_query,
-                                "sources": sources,
-                                "depth": depth,
-                            },
-                            queue="ingestion",
-                        ).apply_async()
-                    except Exception:
-                        logger.exception("Failed to enqueue cache refresh")
+                    with span("enqueue_refresh"):
+                        try:
+                            self._celery_app.signature(
+                                "workers.tasks.refresh_research",
+                                kwargs={
+                                    "query_hash": query_hash,
+                                    "query": pipeline_query,
+                                    "sources": sources,
+                                    "depth": depth,
+                                },
+                                queue="ingestion",
+                            ).apply_async()
+                        except Exception:
+                            logger.exception("Failed to enqueue cache refresh")
                 return
 
         # --- Step 1: Analyze query → sub-queries ---
         yield _sse_event("status", {"phase": "decomposing", "session_id": session_id})
         sub_queries = await self._query_analyzer.decompose(pipeline_query)
+        set_summary(sub_queries=len(sub_queries))
         yield _sse_event(
             "status",
             {
@@ -370,6 +387,7 @@ class ResearchOrchestrator:
         # --- Step 2: Fan-out searches across sources ---
         adapters = self._resolve_adapters(sources)
         if not adapters:
+            set_summary(sources_used=0, no_sources=True)
             await self._persist_turn(
                 session_id=session_id,
                 user_id=user_id,
@@ -430,6 +448,7 @@ class ResearchOrchestrator:
             )
 
         if (sources_used or len(flat_results)) == 0:
+            set_summary(sources_used=0, source_errors=len(source_errors))
             await self._persist_turn(
                 session_id=session_id,
                 user_id=user_id,
@@ -495,11 +514,15 @@ class ResearchOrchestrator:
                 "status", {"phase": "storing", "chunks_count": len(chunks)}
             )
             collection_name = VectorStore.collection_name_for_session(session_id)
-            upserted = await asyncio.to_thread(
-                self._vector_store.upsert_chunks,
-                collection_name,
-                chunks,
-            )
+            with span(
+                "vector_store.upsert", collection=collection_name, chunks=len(chunks)
+            ) as upsert:
+                upserted = await asyncio.to_thread(
+                    self._vector_store.upsert_chunks,
+                    collection_name,
+                    chunks,
+                )
+                upsert.set_attr(upserted=upserted)
             logger.info("Stored %d chunks for session %s", upserted, session_id)
         else:
             yield _sse_event(
@@ -525,12 +548,23 @@ class ResearchOrchestrator:
         # --- Step 6: Stream synthesis via LLM ---
         yield _sse_event("status", {"phase": "synthesizing"})
         full_answer = ""
-        async for token in self._synthesizer.synthesize(pipeline_query, relevant):
-            full_answer += token
-            yield _sse_event("token", {"content": token})
+        with span("synthesize", chunks=len(relevant)) as synth:
+            token_events = 0
+            async for token in self._synthesizer.synthesize(pipeline_query, relevant):
+                full_answer += token
+                token_events += 1
+                yield _sse_event("token", {"content": token})
+            synth.set_attr(answer_chars=len(full_answer), token_events=token_events)
 
         # --- Step 7: Complete ---
         citations = _build_frontend_citations(relevant)
+        set_summary(
+            sources_used=sources_used or len(flat_results),
+            chunks=len(chunks),
+            citations=len(citations),
+            answer_chars=len(full_answer),
+            source_errors=len(source_errors),
+        )
         complete_data: dict[str, Any] = {
             "session_id": session_id,
             "sources_used": sources_used or len(flat_results),
@@ -558,13 +592,34 @@ class ResearchOrchestrator:
 
         # --- Cache store (Tier 1 + Tier 2) ---
         if enable_cache and self._cache is not None:
+            with span("cache_store"):
+                await self._store_cache(
+                    query_hash=query_hash,
+                    answer=full_answer,
+                    citations=citations,
+                    sources_used=sources_used or len(flat_results),
+                    source_errors=source_errors,
+                    flat_results=flat_results,
+                )
+
+    async def _store_cache(
+        self,
+        *,
+        query_hash: str,
+        answer: str,
+        citations: list[dict[str, Any]],
+        sources_used: int,
+        source_errors: list[str],
+        flat_results: list[SourceResult],
+    ) -> None:
+        if self._cache is not None:
             try:
                 await self._cache.set_research(
                     query_hash,
                     {
-                        "answer": full_answer,
+                        "answer": answer,
                         "citations": citations,
-                        "sources_used": sources_used or len(flat_results),
+                        "sources_used": sources_used,
                         "errors": source_errors or None,
                     },
                 )
@@ -600,6 +655,7 @@ class ResearchOrchestrator:
 
         return adapters if adapters else self._source_registry.get_available()
 
+    @traced("source_fanout", inputs=("sub_queries", "max_results"), output=False)
     async def _fan_out_searches(
         self,
         adapters: list[SourceAdapter],
@@ -621,6 +677,10 @@ class ResearchOrchestrator:
           - list of error strings
           - chunks (when Celery chord performs ingestion+upsert), else None
         """
+        annotate(
+            sources=[a.name for a in adapters],
+            mode="celery" if self._celery_app is not None else "local",
+        )
         if self._celery_app is not None:
             return await self._fan_out_searches_celery(
                 adapters=adapters,
@@ -644,8 +704,10 @@ class ResearchOrchestrator:
                 errors.append(f"{outcome['source']}: {outcome['error']}")
 
         source_counts = dict(_aggregate_source_counts(flat_results))
+        annotate(results=len(flat_results), errors=len(errors))
         return flat_results, errors, None, source_counts, len(flat_results)
 
+    @traced("celery_chord", inputs=(), output=False)
     async def _fan_out_searches_celery(
         self,
         *,
@@ -683,6 +745,7 @@ class ResearchOrchestrator:
         )
 
         async_result = chord(header)(callback)
+        annotate(header_tasks=len(header), chord_id=getattr(async_result, "id", None))
 
         def _wait():
             # Worst-case includes header tasks + callback; keep a generous bound.
@@ -701,6 +764,7 @@ class ResearchOrchestrator:
             except Exception as exc:
                 errors.append(f"ingestion: invalid_chunk_payload ({exc})")
 
+        annotate(sources_used=sources_used, chunks=len(chunks), errors=len(errors))
         return [], errors, chunks, source_counts, sources_used
 
     @staticmethod
@@ -710,17 +774,24 @@ class ResearchOrchestrator:
         max_results: int,
     ) -> dict[str, Any]:
         """Execute a single adapter search, catching and logging any exception."""
-        try:
-            results = await adapter.search(query, max_results=max_results)
+        with span(
+            f"search:{adapter.name}",
+            inputs={"query": query, "max_results": max_results},
+        ) as step:
+            try:
+                results = await adapter.search(query, max_results=max_results)
+            except Exception as exc:
+                step.set_error(exc)
+                logger.error(
+                    "Source '%s' failed for query '%s': %s",
+                    adapter.name,
+                    query,
+                    exc,
+                )
+                return {"source": adapter.name, "results": [], "error": str(exc)}
+            step.set_attr(results=len(results))
+            step.set_output(titles=[r.title for r in results])
             return {"source": adapter.name, "results": results, "error": None}
-        except Exception as exc:
-            logger.error(
-                "Source '%s' failed for query '%s': %s",
-                adapter.name,
-                query,
-                exc,
-            )
-            return {"source": adapter.name, "results": [], "error": str(exc)}
 
 
 def _aggregate_source_counts(results: list[SourceResult]) -> list[tuple[str, int]]:

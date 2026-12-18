@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import get_settings
 from app.db.models import User
+from app.observability import annotate_trace
 
 
 def _require_sessionmaker(request: Request) -> async_sessionmaker[AsyncSession]:
@@ -101,9 +102,11 @@ async def get_current_user(
         raise _unauthorized("Invalid token") from exc
 
     sub = payload.get("sub")
-    return await _get_or_create_user(
+    user = await _get_or_create_user(
         db=db, external_id=str(sub) if sub is not None else ""
     )
+    annotate_trace(user_id=str(user.id))
+    return user
 
 
 async def get_optional_user(
@@ -133,6 +136,8 @@ async def get_optional_user(
             raise _unauthorized("Invalid token") from exc
 
         sub = payload.get("sub")
-        return await _get_or_create_user(
+        user = await _get_or_create_user(
             db=db, external_id=str(sub) if sub is not None else ""
         )
+        annotate_trace(user_id=str(user.id))
+        return user

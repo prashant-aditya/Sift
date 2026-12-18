@@ -41,6 +41,10 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
+        # .env also holds settings read elsewhere (APP_ENV and the TRACE_*
+        # keys read by app.observability.trace_config), so unknown keys are
+        # ignored instead of failing startup.
+        extra="ignore",
     )
 
 

@@ -28,6 +28,9 @@ services:
       - CHROMA_PERSIST_DIR=/app/chroma_data
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      # LLM tracing; both services write to ./logs through the .:/app mount.
+      - APP_ENV=development
+      - TRACE_LOG_DIR=/app/logs
     depends_on:
       - redis
 
@@ -51,6 +54,9 @@ services:
       - CHROMA_PERSIST_DIR=/app/chroma_data
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      # LLM tracing; both services write to ./logs through the .:/app mount.
+      - APP_ENV=development
+      - TRACE_LOG_DIR=/app/logs
     depends_on:
       - redis
 

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.core.log_context import get_request_id, get_session_id
+from app.observability.request_ids import call_ids_label
 
 
 class ContextAwareFormatter(logging.Formatter):
@@ -15,6 +16,7 @@ class ContextAwareFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         record.request_id = getattr(record, "request_id", None) or get_request_id()  # type: ignore[attr-defined]
         record.session_id = getattr(record, "session_id", None) or get_session_id()  # type: ignore[attr-defined]
+        record.call_ids = getattr(record, "call_ids", None) or call_ids_label()  # type: ignore[attr-defined]
         return super().format(record)
 
 
@@ -62,7 +64,7 @@ def setup_logging(*, default_level: str = "INFO") -> None:
         "formatters": {
             "standard": {
                 "()": "app.core.logging_config.UtcIsoTimeFormatter",
-                "format": "%(asctime)s %(levelname)s %(name)s"
+                "format": "%(asctime)s %(levelname)s %(name)s %(call_ids)s"
                 " request_id=%(request_id)s session_id=%(session_id)s - %(message)s",
             }
         },
