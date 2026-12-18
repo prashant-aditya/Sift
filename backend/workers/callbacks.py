@@ -34,7 +34,12 @@ def _build_vector_store() -> VectorStore:
     return VectorStore()
 
 
-@celery_app.task(name="workers.callbacks.process_results")
+# Longer than the global 15/20 s: without HF_API_TOKEN the first call in each
+# worker process loads the local embedding model (~10 s).  Still inside the
+# orchestrator's 90 s wait for the chord.
+@celery_app.task(
+    name="workers.callbacks.process_results", soft_time_limit=60, time_limit=75
+)
 def process_results(  # type: ignore[no-untyped-def]
     search_outcomes: list[dict[str, Any]],
     *,

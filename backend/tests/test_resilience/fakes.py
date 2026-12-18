@@ -58,10 +58,12 @@ class FakeAsyncRedis:
         finally:
             pass
 
-    async def eval(self, script: str, numkeys: int, keys: list[str], args: list[Any]):  # noqa: ARG002
-        # Implements the specific acquire script in rate_limiter.py.
+    async def eval(self, script: str, numkeys: int, *keys_and_args: Any):  # noqa: ARG002
+        # Same signature as redis-py; implements the acquire script in
+        # rate_limiter.py.
         if numkeys != 2:
             raise ValueError("fake eval supports exactly 2 keys")
+        keys, args = keys_and_args[:numkeys], keys_and_args[numkeys:]
         tokens_key, last_key = keys
         now = float(args[0])
         rate = float(args[1])
