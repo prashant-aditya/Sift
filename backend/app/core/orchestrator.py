@@ -14,6 +14,7 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
 from uuid import UUID
@@ -32,7 +33,7 @@ from app.ingestion.pipeline import IngestionPipeline
 from app.observability import annotate, annotate_trace, set_summary, span, traced
 from app.retrieval.dense import DenseRetriever
 from app.retrieval.hybrid_retriever import HybridRetriever
-from app.sources.base import SourceAdapter, SourceResult
+from app.sources.base import SourceAdapter, SourceError, SourceResult
 from app.sources.registry import SourceRegistry
 
 logger = logging.getLogger(__name__)
@@ -42,6 +43,63 @@ DEPTH_CONFIG: dict[str, dict[str, int]] = {
     "standard": {"max_results_per_source": 5, "retrieval_top_k": 15},
     "deep": {"max_results_per_source": 10, "retrieval_top_k": 20},
 }
+
+
+@dataclass
+class FanOut:
+    """What one source fan-out produced.
+
+    ``source_stats`` maps each searched source to
+    ``{"results": int, "latency_ms": int, "error": str | None}``: one entry
+    per source, so every source gets exactly one terminal SSE event.
+    """
+
+    results: list[SourceResult] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    chunks: list[Chunk] | None = None
+    source_stats: dict[str, dict[str, Any]] = field(default_factory=dict)
+    sources_used: int = 0
+
+
+FAILED_MESSAGE = "Research failed on the server. Please try again."
+
+
+async def _guarded(
+    events: AsyncGenerator[dict[str, str], None], *, session_id: str
+) -> AsyncGenerator[dict[str, str], None]:
+    """Pass events through; an unexpected failure ends the stream with an
+    ``error`` event instead of a broken connection."""
+    try:
+        async for ev in events:
+            yield ev
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("Research pipeline failed session=%s", session_id)
+        yield _sse_event("error", {"message": FAILED_MESSAGE, "session_id": session_id})
+
+
+def _source_events(stats: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
+    """One terminal event per searched source: ``source_error`` when it
+    failed without results, otherwise ``source_complete`` (results may be 0)."""
+    events: list[dict[str, str]] = []
+    for name, st in stats.items():
+        if not st.get("results") and st.get("error"):
+            events.append(
+                _sse_event("source_error", {"source": name, "error": st["error"]})
+            )
+        else:
+            events.append(
+                _sse_event(
+                    "source_complete",
+                    {
+                        "source": name,
+                        "results_count": int(st.get("results") or 0),
+                        "latency_ms": int(st.get("latency_ms") or 0),
+                    },
+                )
+            )
+    return events
 
 
 def _sse_event(event: str, data: dict[str, Any]) -> dict[str, str]:
@@ -298,14 +356,17 @@ class ResearchOrchestrator:
           for retrieval/synthesis.
         """
         await self._persist_session(session_id, user_id=user_id)
-        async for ev in self._run_pipeline(
+        async for ev in _guarded(
+            self._run_pipeline(
+                session_id=session_id,
+                query=query,
+                pipeline_query=augmented_query,
+                sources=sources,
+                depth=depth,
+                enable_cache=False,
+                user_id=user_id,
+            ),
             session_id=session_id,
-            query=query,
-            pipeline_query=augmented_query,
-            sources=sources,
-            depth=depth,
-            enable_cache=False,
-            user_id=user_id,
         ):
             yield ev
 
@@ -351,14 +412,17 @@ class ResearchOrchestrator:
         """
         session_id = str(uuid.uuid4())
         await self._persist_session(session_id, user_id=user_id)
-        async for ev in self._run_pipeline(
+        async for ev in _guarded(
+            self._run_pipeline(
+                session_id=session_id,
+                query=query,
+                pipeline_query=query,
+                sources=sources,
+                depth=depth,
+                enable_cache=True,
+                user_id=user_id,
+            ),
             session_id=session_id,
-            query=query,
-            pipeline_query=query,
-            sources=sources,
-            depth=depth,
-            enable_cache=True,
-            user_id=user_id,
         ):
             yield ev
 
@@ -522,31 +586,25 @@ class ResearchOrchestrator:
                 "sub_queries_count": len(sub_queries),
             },
         )
+        searched = {a.name for a in adapters}
+        for name, reason in self._unavailable_requested(sources):
+            if name not in searched:
+                yield _sse_event("source_error", {"source": name, "error": reason})
 
-        (
-            flat_results,
-            source_errors,
-            chunks,
-            source_counts,
-            sources_used,
-        ) = await self._fan_out_searches(
+        fan = await self._fan_out_searches(
             adapters,
             sub_queries,
             config["max_results_per_source"],
             session_id=session_id,
         )
+        flat_results = fan.results
+        source_errors = fan.errors
+        chunks = fan.chunks
+        sources_used = fan.sources_used
+        source_metrics = fan.source_stats or None
 
-        counts_iter = (
-            source_counts or dict(_aggregate_source_counts(flat_results))
-        ).items()
-        for source_name, count in counts_iter:
-            yield _sse_event(
-                "source_complete",
-                {
-                    "source": source_name,
-                    "results_count": count,
-                },
-            )
+        for ev in _source_events(fan.source_stats):
+            yield ev
 
         if (sources_used or len(flat_results)) == 0:
             set_summary(sources_used=0, source_errors=len(source_errors))
@@ -561,6 +619,7 @@ class ResearchOrchestrator:
                     "cached": False,
                     "sources_used": 0,
                     "errors": source_errors or None,
+                    "sources": source_metrics,
                     "duration_ms": int((time.perf_counter() - start) * 1000),
                 },
             )
@@ -686,6 +745,7 @@ class ResearchOrchestrator:
                 "sources_used": sources_used or len(flat_results),
                 "chunks_count": len(chunks),
                 "errors": source_errors or None,
+                "sources": source_metrics,
                 "duration_ms": int((time.perf_counter() - start) * 1000),
                 "pipeline_query_augmented": pipeline_query != query,
             },
@@ -763,6 +823,20 @@ class ResearchOrchestrator:
 
         return adapters if adapters else self._source_registry.get_available()
 
+    def _unavailable_requested(
+        self, sources: Optional[list[str]]
+    ) -> list[tuple[str, str]]:
+        """Requested source names that cannot be searched, with the reason,
+        so the client can mark them failed instead of waiting forever."""
+        missing: list[tuple[str, str]] = []
+        for name in sources or []:
+            adapter = self._source_registry.get(name)
+            if adapter is None:
+                missing.append((name, "unknown source"))
+            elif not adapter.is_available():
+                missing.append((name, adapter.unavailable_reason() or "not available"))
+        return missing
+
     @traced("source_fanout", inputs=("sub_queries", "max_results"), output=False)
     async def _fan_out_searches(
         self,
@@ -771,20 +845,9 @@ class ResearchOrchestrator:
         max_results: int,
         *,
         session_id: str,
-    ) -> tuple[
-        list[SourceResult],
-        list[str],
-        list[Chunk] | None,
-        dict[str, int] | None,
-        int | None,
-    ]:
-        """Search all sources concurrently, optionally via Celery chord.
-
-        Returns:
-          - flat list of SourceResult
-          - list of error strings
-          - chunks (when Celery chord performs ingestion+upsert), else None
-        """
+    ) -> FanOut:
+        """Search all sources concurrently, locally or via a Celery chord
+        (which also ingests and stores the chunks)."""
         annotate(
             sources=[a.name for a in adapters],
             mode="celery" if self._celery_app is not None else "local",
@@ -804,16 +867,16 @@ class ResearchOrchestrator:
         ]
         search_outcomes = await asyncio.gather(*tasks)
 
-        flat_results: list[SourceResult] = []
-        errors: list[str] = []
+        fan = FanOut(
+            source_stats={
+                a.name: {"results": 0, "latency_ms": 0, "error": None} for a in adapters
+            }
+        )
         for outcome in search_outcomes:
-            flat_results.extend(outcome["results"])
-            if outcome["error"]:
-                errors.append(f"{outcome['source']}: {outcome['error']}")
-
-        source_counts = dict(_aggregate_source_counts(flat_results))
-        annotate(results=len(flat_results), errors=len(errors))
-        return flat_results, errors, None, source_counts, len(flat_results)
+            _merge_outcome(fan, outcome)
+        fan.sources_used = len(fan.results)
+        annotate(results=len(fan.results), errors=len(fan.errors))
+        return fan
 
     @traced("celery_chord", inputs=(), output=False)
     async def _fan_out_searches_celery(
@@ -823,13 +886,7 @@ class ResearchOrchestrator:
         sub_queries: list[str],
         max_results: int,
         session_id: str,
-    ) -> tuple[
-        list[SourceResult],
-        list[str],
-        list[Chunk] | None,
-        dict[str, int] | None,
-        int | None,
-    ]:
+    ) -> FanOut:
         """Dispatch source fan-out via Celery chord(group(...))(callback)."""
         from celery import chord
 
@@ -859,21 +916,47 @@ class ResearchOrchestrator:
             # Worst-case includes header tasks + callback; keep a generous bound.
             return async_result.get(timeout=90)
 
-        payload: dict[str, Any] = await asyncio.to_thread(_wait)
+        try:
+            payload: dict[str, Any] = await asyncio.to_thread(_wait)
+        except Exception as exc:
+            # The callback (ingestion) failed or timed out. The search tasks
+            # usually finished: use their results and ingest in-process.
+            outcomes = await asyncio.to_thread(_header_outcomes, async_result)
+            if not outcomes:
+                raise
+            logger.warning(
+                "Celery chord failed (%s: %s); ingesting %d source outcomes in-process",
+                type(exc).__name__,
+                exc,
+                len(outcomes),
+            )
+            annotate(chord_failed=type(exc).__name__)
+            return _fan_out_from_outcomes(adapters, outcomes)
 
-        errors: list[str] = payload.get("errors") or []
-        source_counts = payload.get("source_counts") or {}
+        errors: list[str] = list(payload.get("errors") or [])
+        stats: dict[str, dict[str, Any]] = dict(payload.get("source_stats") or {})
+        if not stats:
+            # Older callback payloads only carried counts.
+            stats = {
+                name: {"results": int(count), "latency_ms": 0, "error": None}
+                for name, count in (payload.get("source_counts") or {}).items()
+            }
         sources_used = int(payload.get("sources_used") or 0)
-        chunks_payload = payload.get("chunks") or []
         chunks: list[Chunk] = []
-        for raw in chunks_payload:
+        for raw in payload.get("chunks") or []:
             try:
                 chunks.append(Chunk(**raw))
             except Exception as exc:
                 errors.append(f"ingestion: invalid_chunk_payload ({exc})")
 
         annotate(sources_used=sources_used, chunks=len(chunks), errors=len(errors))
-        return [], errors, chunks, source_counts, sources_used
+        return FanOut(
+            results=[],
+            errors=errors,
+            chunks=chunks,
+            source_stats=stats,
+            sources_used=sources_used,
+        )
 
     @staticmethod
     async def _safe_search(
@@ -881,25 +964,101 @@ class ResearchOrchestrator:
         query: str,
         max_results: int,
     ) -> dict[str, Any]:
-        """Execute a single adapter search, catching and logging any exception."""
+        """Run one adapter search; never raises.
+
+        Returns ``{"source", "results", "error", "latency_ms"}``.  A
+        :class:`SourceError` (blocked, rate-limited, timed out) becomes its
+        short message; anything else is logged with a stack trace.
+        """
+        started = time.perf_counter()
         with span(
             f"search:{adapter.name}",
             inputs={"query": query, "max_results": max_results},
         ) as step:
             try:
                 results = await adapter.search(query, max_results=max_results)
+            except SourceError as exc:
+                step.set_error(exc)
+                logger.warning("Source '%s' failed: %s", adapter.name, exc)
+                error: str | None = str(exc) or "failed"
+                results = []
             except Exception as exc:
                 step.set_error(exc)
-                logger.error(
-                    "Source '%s' failed for query '%s': %s",
-                    adapter.name,
-                    query,
-                    exc,
+                logger.exception(
+                    "Source '%s' crashed for query '%s'", adapter.name, query
                 )
-                return {"source": adapter.name, "results": [], "error": str(exc)}
-            step.set_attr(results=len(results))
-            step.set_output(titles=[r.title for r in results])
-            return {"source": adapter.name, "results": results, "error": None}
+                error = str(exc) or type(exc).__name__
+                results = []
+            else:
+                error = None
+                step.set_attr(results=len(results))
+                step.set_output(titles=[r.title for r in results])
+            return {
+                "source": adapter.name,
+                "results": results,
+                "error": error,
+                "latency_ms": int((time.perf_counter() - started) * 1000),
+            }
+
+
+def _header_outcomes(async_result: Any) -> list[dict[str, Any]] | None:
+    """The search tasks' return values from a chord whose callback failed."""
+    parent = getattr(async_result, "parent", None)
+    if parent is None:
+        return None
+    try:
+        raw = parent.get(timeout=10, propagate=False)
+    except Exception:
+        logger.exception("Could not read the chord's search results")
+        return None
+    return [o for o in raw or [] if isinstance(o, dict) and "source" in o]
+
+
+def _fan_out_from_outcomes(
+    adapters: list[SourceAdapter], outcomes: list[dict[str, Any]]
+) -> FanOut:
+    """Rebuild a local fan-out (chunks=None: ingest in-process) from the
+    JSON outcomes of ``workers.tasks.search_source``."""
+    fan = FanOut(
+        source_stats={
+            a.name: {"results": 0, "latency_ms": 0, "error": None} for a in adapters
+        }
+    )
+    for out in outcomes:
+        results: list[SourceResult] = []
+        for raw in out.get("results") or []:
+            try:
+                results.append(SourceResult(**raw))
+            except Exception:
+                continue
+        _merge_outcome(
+            fan,
+            {
+                "source": out["source"],
+                "results": results,
+                "error": out.get("error"),
+                "latency_ms": out.get("latency_ms") or 0,
+            },
+        )
+    fan.sources_used = len(fan.results)
+    return fan
+
+
+def _merge_outcome(fan: FanOut, outcome: dict[str, Any]) -> None:
+    """Fold one ``_safe_search`` outcome into the fan-out totals.  Sub-queries
+    of a source run concurrently, so its latency is the slowest one."""
+    name = outcome["source"]
+    st = fan.source_stats.setdefault(
+        name, {"results": 0, "latency_ms": 0, "error": None}
+    )
+    fan.results.extend(outcome["results"])
+    st["results"] += len(outcome["results"])
+    st["latency_ms"] = max(st["latency_ms"], int(outcome.get("latency_ms") or 0))
+    if outcome["error"]:
+        st["error"] = st["error"] or outcome["error"]
+        message = f"{name}: {outcome['error']}"
+        if message not in fan.errors:
+            fan.errors.append(message)
 
 
 def _aggregate_source_counts(results: list[SourceResult]) -> list[tuple[str, int]]:

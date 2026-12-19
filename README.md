@@ -2323,6 +2323,21 @@ Where the build differs from the plan below:
 - **Measured speed:**
   - Tests: graph endpoints answer in under 500 ms with 200 entities, and recall in under 2 s across 20 sessions × 50 passages.
   - Live dev stack: about 20–40 ms for graph and entity endpoints, and about 80 ms for recall.
+- **Source fixes (Sprint 9):** live testing found 4 of 5 sources returning nothing, with the errors hidden.
+  - Adapters now return `[]` only for "no results" and raise `SourceError` on failure, so each searched source ends with exactly one SSE event: `source_complete {source, results_count, latency_ms}` or `source_error {source, error}` ("rate limited (HTTP 429)", "timed out", …). A requested source that isn't configured gets `source_error` with the reason.
+  - Requests send a neutral User-Agent (`SOURCE_USER_AGENT`); Wikipedia rejected the old one.
+  - Reddit uses app-only OAuth and is listed as unavailable until `REDDIT_CLIENT_ID`/`REDDIT_CLIENT_SECRET` are set; its anonymous JSON API now returns 403.
+  - `primp` is pinned to 0.15 because `ddgs` 9.8 crashes on start with primp 2.x.
+  - Wikipedia, Hacker News and Stack Overflow search on the key terms of long sub-queries (`app/sources/text.py`); full sentences found nothing.
+  - arXiv: 20 s timeout, and a 429 is retried once only when `Retry-After` is 5 s or less; otherwise it is reported straight away instead of stalling the search.
+- **Search reliability:** an unexpected failure ends the stream with `error {message, session_id}` instead of hanging. If the Celery chord callback fails, finished source results are still used (ingested in the API process). `search_source` has a 40/50 s limit and returns partial results when it runs out. The embedding model is cached in the `hf_cache` volume, so re-created containers don't download it again. Turn metrics record per-source results, latency and error.
+- **Plugins:** `plugins/<name>/config.yaml` (validated by `PluginConfig` in `app/sources/plugin.py`) is enough for a JSON API; an optional `__init__.py` can subclass `SourcePlugin` and override `build_params`/`parse_item`/`search`. Broken plugins, and plugins whose name clashes with a built-in, are skipped with a warning. Plugin rate limits join the shared token-bucket limiter. Requires `PyYAML`. Guide: `docs/custom-source-plugins.md`; example: `plugins/stackoverflow/` (`SO_API_KEY` optional).
+- **`GET /api/v1/sources`** is public and returns `[{name, display_name, description, kind: builtin|plugin, available, unavailable_reason}]`, built-ins first.
+- **Export** (`app/knowledge/export.py`, `app/api/routes/export.py`):
+  - `GET /api/v1/sessions/{id}/export?format=markdown|json` (owner only; 404 otherwise) and `GET /api/v1/knowledge/export?format=obsidian|json` (archived sessions excluded, up to 5,000 entities).
+  - JSON exports are versioned: `sift.session.v1` and `sift.knowledge.v1`.
+  - The Obsidian ZIP has a `Sift Knowledge/` folder with an index note, `Entities/` notes (YAML frontmatter, outgoing and incoming relationships, sessions) and `Sessions/` notes. Every `[[wikilink]]` points to a note in the ZIP; links to entities or sessions that weren't exported are dropped. Checked live: 54 notes, 53 distinct links, none broken.
+  - Filenames are made safe for Windows, macOS and Obsidian; `Content-Disposition` carries both an ASCII and a UTF-8 name.
 
 ---
 
@@ -2439,11 +2454,11 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Engineer | **Files:** `sources/base.py` (extend), `sources/registry.py` (extend) | **Duration:** 2 days
 
-- [ ] **CP-3.5.1** Define `SourcePlugin` class extending `SourceAdapter` with `from_config()` factory
-- [ ] **CP-3.5.2** Define plugin `config.yaml` schema: name, display_name, description, base_url, rate_limit, auth
-- [ ] **CP-3.5.3** Implement plugin auto-discovery: scan `plugins/` directory on startup, register valid plugins
-- [ ] **CP-3.5.4** API endpoint: `GET /api/v1/sources` lists all available sources (built-in + plugins)
-- [ ] **CP-3.5.5** Write documentation: "Creating a Custom Source Plugin" guide with Stack Overflow example
+- [x] **CP-3.5.1** Define `SourcePlugin` class extending `SourceAdapter` with `from_config()` factory
+- [x] **CP-3.5.2** Define plugin `config.yaml` schema: name, display_name, description, base_url, rate_limit, auth
+- [x] **CP-3.5.3** Implement plugin auto-discovery: scan `plugins/` directory on startup, register valid plugins
+- [x] **CP-3.5.4** API endpoint: `GET /api/v1/sources` lists all available sources (built-in + plugins)
+- [x] **CP-3.5.5** Write documentation: "Creating a Custom Source Plugin" guide with Stack Overflow example
 
 **Checkpoint Review:**
 - New sources added by dropping a plugin folder — no core code changes
@@ -2455,15 +2470,15 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Engineer | **Files:** `api/routes/export.py` | **Duration:** 2 days
 
-- [ ] **CP-3.6.1** Implement Markdown export: session as structured `.md` with queries, answers, citations
-- [ ] **CP-3.6.2** Implement JSON export: raw data export of session + turns + citations
-- [ ] **CP-3.6.3** Implement Obsidian vault export:
+- [x] **CP-3.6.1** Implement Markdown export: session as structured `.md` with queries, answers, citations
+- [x] **CP-3.6.2** Implement JSON export: raw data export of session + turns + citations
+- [x] **CP-3.6.3** Implement Obsidian vault export:
   - Each entity = a note (`.md`), relationships = `[[wikilinks]]`, sessions = notes with backlinks
   - Return as ZIP file
-- [ ] **CP-3.6.4** API endpoints:
+- [x] **CP-3.6.4** API endpoints:
   - `GET /api/v1/sessions/{id}/export?format=markdown`
   - `GET /api/v1/knowledge/export?format=obsidian` (ZIP)
-- [ ] **CP-3.6.5** Write tests: each format produces valid output, Obsidian vault opens correctly
+- [x] **CP-3.6.5** Write tests: each format produces valid output, Obsidian vault opens correctly
 
 **Checkpoint Review:**
 - Sessions exportable as Markdown, JSON, and Obsidian format

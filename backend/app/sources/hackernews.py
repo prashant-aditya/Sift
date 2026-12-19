@@ -1,16 +1,28 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Optional
 
 import httpx
 
-from app.sources.base import SourceAdapter, SourceResult
+from app.sources.text import STOPWORDS, keywords
+from app.sources.base import (
+    SourceAdapter,
+    SourceError,
+    SourceResult,
+    http_error_message,
+    source_headers,
+)
 
 logger = logging.getLogger(__name__)
 
 _SEARCH_URL = "https://hn.algolia.com/api/v1/search"
 _ITEM_URL = "https://hn.algolia.com/api/v1/items"
+
+# Algolia matches every query word by default, so a full sentence finds
+# nothing; search the content words and make them optional.
+_STOPWORDS = STOPWORDS  # kept for callers that import it from here
 
 
 class HackerNewsAdapter(SourceAdapter):
@@ -22,6 +34,7 @@ class HackerNewsAdapter(SourceAdapter):
 
     name = "hackernews"
     display_name = "Hacker News"
+    description = "Hacker News stories and top comments: practitioner discussion."
     max_results = 10
     timeout_seconds = 10
 
@@ -34,25 +47,33 @@ class HackerNewsAdapter(SourceAdapter):
         self, query: str, max_results: Optional[int] = None
     ) -> list[SourceResult]:
         limit = max_results or self.max_results
+        terms = keywords(query) or [query.strip()]
+        params: dict[str, str | int] = {
+            "query": " ".join(terms),
+            "tags": "story",
+            "hitsPerPage": limit,
+        }
+        if len(terms) > 1:
+            # Rank stories by how many keywords they match instead of
+            # requiring all of them.
+            params["optionalWords"] = " ".join(terms)
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                resp = await client.get(
-                    _SEARCH_URL,
-                    params={
-                        "query": query,
-                        "tags": "story",
-                        "hitsPerPage": limit,
-                    },
-                )
+            async with httpx.AsyncClient(
+                timeout=self.timeout_seconds, headers=source_headers()
+            ) as client:
+                resp = await client.get(_SEARCH_URL, params=params)
                 resp.raise_for_status()
                 hits = resp.json().get("hits", [])
                 return await self._build_results(client, hits, limit)
-        except httpx.TimeoutException:
+        except httpx.TimeoutException as exc:
             logger.warning("HackerNews search timed out for query: %s", query)
-            return []
-        except Exception:
-            logger.exception("HackerNews search failed for query: %s", query)
-            return []
+            raise SourceError("timed out") from exc
+        except httpx.HTTPStatusError as exc:
+            logger.warning("HackerNews search failed (%s): %s", exc, query)
+            raise SourceError(http_error_message(exc)) from exc
+        except httpx.HTTPError as exc:
+            logger.warning("HackerNews unreachable: %s", exc)
+            raise SourceError("unreachable") from exc
 
     async def _build_results(
         self,
@@ -60,17 +81,28 @@ class HackerNewsAdapter(SourceAdapter):
         hits: list[dict],
         limit: int,
     ) -> list[SourceResult]:
+        selected = hits[:limit]
+
+        # Fetch the top stories' comment threads concurrently.
+        async def _no_comments() -> Optional[str]:
+            return None
+
+        comments = await asyncio.gather(
+            *(
+                self._fetch_top_comments(client, hit.get("objectID", ""))
+                if idx < self._COMMENT_STORIES and hit.get("num_comments", 0) > 0
+                else _no_comments()
+                for idx, hit in enumerate(selected)
+            )
+        )
+
         results: list[SourceResult] = []
-        for idx, hit in enumerate(hits[:limit]):
+        for hit, raw_content in zip(selected, comments):
             story_id = hit.get("objectID", "")
             title = hit.get("title", "")
             url = hit.get("url") or f"https://news.ycombinator.com/item?id={story_id}"
             points = hit.get("points", 0)
             num_comments = hit.get("num_comments", 0)
-
-            raw_content: Optional[str] = None
-            if idx < self._COMMENT_STORIES and num_comments > 0:
-                raw_content = await self._fetch_top_comments(client, story_id)
 
             results.append(
                 SourceResult(

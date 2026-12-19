@@ -37,9 +37,20 @@ class Settings(BaseSettings):
     chunk_size: int = 512
     chunk_overlap: int = 64
 
+    # User-Agent for public source APIs. Wikimedia rejects generic or
+    # placeholder agents; operators should add contact details, e.g.
+    # "SiftResearch/0.2 (https://example.org; ops@example.org)".
+    source_user_agent: str = "SiftResearch/0.2 (self-hosted research assistant)"
+    # Reddit only serves its API to OAuth apps; without these the Reddit
+    # source is listed as unavailable. Create a "script" app at
+    # https://www.reddit.com/prefs/apps.
+    reddit_client_id: str = ""
+    reddit_client_secret: str = ""
+
     # Base URL of the web app; share links point here.
     frontend_url: str = "http://localhost:3000"
-    # Directory scanned for custom source plugins at startup.
+    # Directory scanned for custom source plugins at startup; relative paths
+    # are resolved from the backend folder.
     plugins_dir: str = "plugins"
     # Extract entities/relationships into the knowledge graph after each
     # signed-in research turn.

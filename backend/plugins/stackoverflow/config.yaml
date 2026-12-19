@@ -1,0 +1,43 @@
+# Stack Overflow source plugin (Stack Exchange API 2.3).
+# See docs/custom-source-plugins.md for every field.
+name: stackoverflow
+display_name: Stack Overflow
+description: Programming questions and answers from Stack Overflow.
+base_url: https://api.stackexchange.com/2.3
+
+# Stack Exchange allows 30 requests/second per IP; stay well below it.
+rate_limit:
+  requests_per_second: 1
+  burst: 5
+
+# A key is optional: without one the API allows 300 requests a day per IP,
+# with one 10,000. Register an app at https://stackapps.com/apps/oauth/register
+auth:
+  type: api_key
+  env_var: SO_API_KEY
+  param: key
+  required: false
+
+max_results: 5
+timeout_seconds: 10
+
+search:
+  path: /search/advanced
+  params:
+    q: "{query}"
+    site: stackoverflow
+    order: desc
+    sort: relevance
+    pagesize: "{max_results}"
+    filter: withbody   # include the question body
+  results_path: items
+  fields:
+    title: title
+    url: link
+    content: body
+    published: creation_date
+    metadata:
+      score: score
+      answer_count: answer_count
+      is_answered: is_answered
+      tags: tags

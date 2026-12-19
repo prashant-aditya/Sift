@@ -11,6 +11,8 @@ services:
     volumes:
       - .:/app
       - chroma_data:/app/chroma_data
+      # Downloaded embedding model; survives container re-creation.
+      - hf_cache:/home/sift/.cache/huggingface
     command:
       [
         "uvicorn",
@@ -39,6 +41,8 @@ services:
     volumes:
       - .:/app
       - chroma_data:/app/chroma_data
+      # Downloaded embedding model; survives container re-creation.
+      - hf_cache:/home/sift/.cache/huggingface
     command:
       [
         "celery",
@@ -62,4 +66,6 @@ services:
 
 volumes:
   chroma_data:
+    driver: local
+  hf_cache:
     driver: local

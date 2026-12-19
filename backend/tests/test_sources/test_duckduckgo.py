@@ -4,7 +4,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from app.sources.duckduckgo import DuckDuckGoAdapter
+from app.sources.base import SourceError
+from app.sources.duckduckgo import DDGSException, DuckDuckGoAdapter
 
 
 @pytest.fixture
@@ -59,7 +60,7 @@ class TestDuckDuckGoEmptyResults:
 
 
 class TestDuckDuckGoTimeout:
-    async def test_returns_empty_on_timeout(self, adapter: DuckDuckGoAdapter):
+    async def test_timeout_raises_source_error(self, adapter: DuckDuckGoAdapter):
         adapter.timeout_seconds = 0.01
 
         def _slow_search(*_a, **_kw):
@@ -72,31 +73,47 @@ class TestDuckDuckGoTimeout:
         mock_ddgs.text.side_effect = _slow_search
 
         with patch("app.sources.duckduckgo.DDGS", return_value=mock_ddgs):
-            results = await adapter.search("timeout query")
-
-        assert results == []
+            with pytest.raises(SourceError, match="timed out"):
+                await adapter.search("timeout query")
 
 
 class TestDuckDuckGoMalformedResponse:
-    async def test_missing_keys(self, adapter: DuckDuckGoAdapter):
+    async def test_items_without_a_web_url_are_skipped(
+        self, adapter: DuckDuckGoAdapter
+    ):
         mock_ddgs = MagicMock()
-        mock_ddgs.text.return_value = [{"unexpected": "data"}]
+        mock_ddgs.text.return_value = [
+            {"unexpected": "data"},
+            {"title": "Relative", "href": "/go/v1/abc", "body": "x"},
+            {"title": "Real", "href": "https://example.com/a", "body": "y"},
+        ]
 
         with patch("app.sources.duckduckgo.DDGS", return_value=mock_ddgs):
             results = await adapter.search("malformed")
 
-        assert len(results) == 1
-        assert results[0].title == ""
-        assert results[0].url == ""
+        assert [r.url for r in results] == ["https://example.com/a"]
 
-    async def test_exception_returns_empty(self, adapter: DuckDuckGoAdapter):
+    async def test_exception_raises_source_error(self, adapter: DuckDuckGoAdapter):
         mock_ddgs = MagicMock()
         mock_ddgs.text.side_effect = RuntimeError("API broke")
 
         with patch("app.sources.duckduckgo.DDGS", return_value=mock_ddgs):
-            results = await adapter.search("error query")
+            with pytest.raises(SourceError, match="search failed"):
+                await adapter.search("error query")
 
-        assert results == []
+    async def test_no_results_exception_returns_empty(self, adapter: DuckDuckGoAdapter):
+        mock_ddgs = MagicMock()
+        mock_ddgs.text.side_effect = DDGSException("No results found.")
+
+        with patch("app.sources.duckduckgo.DDGS", return_value=mock_ddgs):
+            assert await adapter.search("nothing here") == []
+
+    async def test_missing_package_is_unavailable(self, adapter: DuckDuckGoAdapter):
+        with patch("app.sources.duckduckgo.DDGS", None):
+            assert adapter.is_available() is False
+            assert "ddgs" in (adapter.unavailable_reason() or "")
+            with pytest.raises(SourceError):
+                await adapter.search("x")
 
 
 class TestDuckDuckGoAvailability:

@@ -10,17 +10,22 @@ from typing import Optional
 import feedparser
 import httpx
 
-from app.sources.base import SourceAdapter, SourceResult
+from app.sources.base import (
+    SourceAdapter,
+    SourceError,
+    SourceResult,
+    http_error_message,
+    source_headers,
+)
 
 logger = logging.getLogger(__name__)
 
 _ARXIV_API = "https://export.arxiv.org/api/query"
-_ARXIV_HEADERS = {
-    "User-Agent": "SiftResearchEngine/0.1 (contact@example.com)",
-    "Accept": "application/atom+xml",
-}
 
 _ARXIV_MIN_INTERVAL_SECONDS = 3.0  # 1 request per 3 seconds
+# Retry a 429 once only when arXiv asks for a short pause; a longer
+# Retry-After would stall the whole search, so report it instead.
+_ARXIV_MAX_RETRY_WAIT_SECONDS = 5.0
 _arxiv_rate_lock = Lock()
 _arxiv_last_request_at = 0.0
 
@@ -35,6 +40,23 @@ async def _arxiv_throttle() -> None:
         _arxiv_last_request_at = time.monotonic()
 
 
+def _retry_wait_seconds(header: Optional[str]) -> Optional[float]:
+    """Seconds to wait before retrying a 429, or None when it is not worth it.
+
+    ``Retry-After`` may also be an HTTP date; that form is treated as "too
+    long" rather than parsed.
+    """
+    if not header:
+        return _ARXIV_MIN_INTERVAL_SECONDS
+    try:
+        seconds = float(header)
+    except ValueError:
+        return None
+    if seconds > _ARXIV_MAX_RETRY_WAIT_SECONDS:
+        return None
+    return max(seconds, _ARXIV_MIN_INTERVAL_SECONDS)
+
+
 class ArxivAdapter(SourceAdapter):
     """Searches ArXiv papers via the public Atom API (no key required).
 
@@ -43,8 +65,10 @@ class ArxivAdapter(SourceAdapter):
 
     name = "arxiv"
     display_name = "ArXiv"
+    description = "Research papers and preprints from arXiv.org."
     max_results = 5
-    timeout_seconds = 10
+    # The export API often takes 5-15 s per query.
+    timeout_seconds = 20
 
     def is_available(self) -> bool:
         return True
@@ -55,41 +79,36 @@ class ArxivAdapter(SourceAdapter):
         limit = max_results or self.max_results
         try:
             async with httpx.AsyncClient(
-                timeout=self.timeout_seconds, headers=_ARXIV_HEADERS
+                timeout=self.timeout_seconds,
+                headers=source_headers("application/atom+xml"),
             ) as client:
+                params = {
+                    "search_query": f"all:{query}",
+                    "start": 0,
+                    "max_results": int(limit),
+                    "sortBy": "relevance",
+                    "sortOrder": "descending",
+                }
                 await _arxiv_throttle()
-                resp = await client.get(
-                    _ARXIV_API,
-                    params={
-                        "search_query": f"all:{query}",
-                        "start": 0,
-                        "max_results": int(limit),
-                        "sortBy": "relevance",
-                        "sortOrder": "descending",
-                    },
-                )
+                resp = await client.get(_ARXIV_API, params=params)
                 if resp.status_code == 429:
-                    retry_after = float(resp.headers.get("Retry-After") or 3)
-                    await sleep(max(retry_after, _ARXIV_MIN_INTERVAL_SECONDS))
+                    wait = _retry_wait_seconds(resp.headers.get("Retry-After"))
+                    if wait is None:
+                        raise SourceError("rate limited (HTTP 429)")
+                    await sleep(wait)
                     await _arxiv_throttle()
-                    resp = await client.get(
-                        _ARXIV_API,
-                        params={
-                            "search_query": f"all:{query}",
-                            "start": 0,
-                            "max_results": int(limit),
-                            "sortBy": "relevance",
-                            "sortOrder": "descending",
-                        },
-                    )
+                    resp = await client.get(_ARXIV_API, params=params)
                 resp.raise_for_status()
                 return self._parse_feed(resp.text)[: int(limit)]
-        except httpx.TimeoutException:
+        except httpx.TimeoutException as exc:
             logger.warning("ArXiv search timed out for query: %s", query)
-            return []
-        except Exception:
-            logger.exception("ArXiv search failed for query: %s", query)
-            return []
+            raise SourceError("timed out") from exc
+        except httpx.HTTPStatusError as exc:
+            logger.warning("ArXiv search failed (%s): %s", exc, query)
+            raise SourceError(http_error_message(exc)) from exc
+        except httpx.HTTPError as exc:
+            logger.warning("ArXiv unreachable: %s", exc)
+            raise SourceError("unreachable") from exc
 
     def _parse_feed(self, xml_text: str) -> list[SourceResult]:
         parsed = feedparser.parse(xml_text)

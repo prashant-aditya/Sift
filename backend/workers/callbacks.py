@@ -53,24 +53,33 @@ def process_results(  # type: ignore[no-untyped-def]
         "flat_results": int,
         "sources_used": int,
         "chunks": list[dict],  # Chunk without embedding (JSON-safe)
+        "source_counts": dict[str, int],
+        "source_stats": {source: {"results", "latency_ms", "error"}},
         "errors": list[str] | None,
       }
     """
     errors: list[str] = []
     flat: list[SourceResult] = []
     source_counts: dict[str, int] = {}
+    source_stats: dict[str, dict[str, Any]] = {}
 
     for out in search_outcomes or []:
         src = out.get("source", "unknown")
         err = out.get("error")
+        stat = source_stats.setdefault(
+            src, {"results": 0, "latency_ms": 0, "error": None}
+        )
+        stat["latency_ms"] = max(stat["latency_ms"], int(out.get("latency_ms") or 0))
         if err:
             errors.append(f"{src}: {err}")
+            stat["error"] = stat["error"] or err
 
         for raw in out.get("results", []) or []:
             try:
                 sr = SourceResult(**raw)
                 flat.append(sr)
                 source_counts[sr.source_name] = source_counts.get(sr.source_name, 0) + 1
+                stat["results"] += 1
             except Exception as exc:
                 errors.append(f"{src}: invalid_result_payload ({exc})")
 
@@ -82,6 +91,7 @@ def process_results(  # type: ignore[no-untyped-def]
             "sources_used": 0,
             "chunks": [],
             "source_counts": {},
+            "source_stats": source_stats,
             "errors": errors or None,
         }
 
@@ -95,6 +105,7 @@ def process_results(  # type: ignore[no-untyped-def]
             "sources_used": len(flat),
             "chunks": [],
             "source_counts": source_counts,
+            "source_stats": source_stats,
             "errors": errors or None,
         }
 
@@ -113,5 +124,6 @@ def process_results(  # type: ignore[no-untyped-def]
         "sources_used": len(flat),
         "chunks": chunks_payload,
         "source_counts": source_counts,
+        "source_stats": source_stats,
         "errors": errors or None,
     }

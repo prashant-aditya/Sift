@@ -5,10 +5,12 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.routes.export import router as export_router
 from app.api.routes.health import router as health_router
 from app.api.routes.knowledge import router as knowledge_router
 from app.api.routes.research import router as research_router
 from app.api.routes.sessions import router as sessions_router
+from app.api.routes.sources import router as sources_router
 from app.api.routes.traces import router as traces_router
 from app.cache.embedding_cache import EmbeddingCache
 from app.cache.redis_cache import ResearchCache
@@ -30,31 +32,18 @@ from app.observability.fastapi_hooks import (
     TraceRootMiddleware,
     drain_pending,
 )
-from app.sources.arxiv import ArxivAdapter
-from app.sources.duckduckgo import DuckDuckGoAdapter
-from app.sources.hackernews import HackerNewsAdapter
-from app.sources.reddit import RedditAdapter
-from app.sources.registry import SourceRegistry
-from app.sources.wikipedia import WikipediaAdapter
+from app.sources.plugin_loader import build_source_registry
 from workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
-
-source_registry = SourceRegistry()
-
-
-def _register_sources() -> None:
-    source_registry.register(DuckDuckGoAdapter())
-    source_registry.register(WikipediaAdapter())
-    source_registry.register(HackerNewsAdapter())
-    source_registry.register(ArxivAdapter())
-    source_registry.register(RedditAdapter())
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
-    _register_sources()
+    # Built-in adapters plus plugins/ (broken plugins are skipped with a
+    # warning).
+    source_registry = build_source_registry()
 
     embedding_cache = EmbeddingCache(max_entries=10_000)
     embedder = EmbeddingGenerator(
@@ -122,9 +111,11 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(health_router)
+    app.include_router(export_router)
     app.include_router(knowledge_router)
     app.include_router(research_router)
     app.include_router(sessions_router)
+    app.include_router(sources_router)
     app.include_router(traces_router)
 
     return app

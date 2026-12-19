@@ -4,6 +4,7 @@ import httpx
 import pytest
 import respx
 
+from app.sources.base import SourceError
 from app.sources.wikipedia import WikipediaAdapter, _SEARCH_API, _SUMMARY_API
 
 
@@ -79,11 +80,30 @@ class TestWikipediaEmptyResults:
 
 class TestWikipediaTimeout:
     @respx.mock
-    async def test_returns_empty_on_timeout(self, adapter: WikipediaAdapter):
+    async def test_timeout_raises_source_error(self, adapter: WikipediaAdapter):
         respx.get(_SEARCH_API).mock(side_effect=httpx.ReadTimeout("timed out"))
 
-        results = await adapter.search("timeout query")
-        assert results == []
+        with pytest.raises(SourceError, match="timed out"):
+            await adapter.search("timeout query")
+
+    @respx.mock
+    async def test_rate_limit_raises_source_error(self, adapter: WikipediaAdapter):
+        respx.get(_SEARCH_API).mock(return_value=httpx.Response(429))
+
+        with pytest.raises(SourceError, match=r"rate limited \(HTTP 429\)"):
+            await adapter.search("q")
+
+    @respx.mock
+    async def test_user_agent_has_no_contact_placeholder(
+        self, adapter: WikipediaAdapter
+    ):
+        route = respx.get(_SEARCH_API).mock(
+            return_value=httpx.Response(200, json={"query": {"search": []}})
+        )
+        await adapter.search("q")
+        ua = route.calls[0].request.headers["User-Agent"]
+        assert ua.startswith("SiftResearch/")
+        assert "example.com" not in ua
 
 
 class TestWikipediaMalformedResponse:

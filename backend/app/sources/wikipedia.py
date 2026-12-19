@@ -2,21 +2,23 @@ from __future__ import annotations
 
 import logging
 from typing import Optional
-
-import httpx
 from urllib.parse import quote
 
-from app.sources.base import SourceAdapter, SourceResult
+import httpx
+
+from app.sources.text import search_phrase
+from app.sources.base import (
+    SourceAdapter,
+    SourceError,
+    SourceResult,
+    http_error_message,
+    source_headers,
+)
 
 logger = logging.getLogger(__name__)
 
 _SEARCH_API = "https://en.wikipedia.org/w/api.php"
 _SUMMARY_API = "https://en.wikipedia.org/api/rest_v1/page/summary"
-_WIKIPEDIA_HEADERS = {
-    # Wikipedia API etiquette: send a descriptive UA with contact info.
-    "User-Agent": "SiftResearchEngine/0.1 (contact@example.com)",
-    "Accept": "application/json",
-}
 
 
 class WikipediaAdapter(SourceAdapter):
@@ -28,6 +30,7 @@ class WikipediaAdapter(SourceAdapter):
 
     name = "wikipedia"
     display_name = "Wikipedia"
+    description = "Encyclopedia article summaries for definitions and background."
     max_results = 3
     timeout_seconds = 10
 
@@ -40,16 +43,22 @@ class WikipediaAdapter(SourceAdapter):
         limit = max_results or self.max_results
         try:
             async with httpx.AsyncClient(
-                timeout=self.timeout_seconds, headers=_WIKIPEDIA_HEADERS
+                timeout=self.timeout_seconds, headers=source_headers()
             ) as client:
-                titles = await self._search_titles(client, query, limit)
+                # CirrusSearch needs every word to match: search key terms.
+                titles = await self._search_titles(
+                    client, search_phrase(query, 4), limit
+                )
                 return await self._fetch_summaries(client, titles)
-        except httpx.TimeoutException:
+        except httpx.TimeoutException as exc:
             logger.warning("Wikipedia search timed out for query: %s", query)
-            return []
-        except Exception:
-            logger.exception("Wikipedia search failed for query: %s", query)
-            return []
+            raise SourceError("timed out") from exc
+        except httpx.HTTPStatusError as exc:
+            logger.warning("Wikipedia search failed (%s): %s", exc, query)
+            raise SourceError(http_error_message(exc)) from exc
+        except httpx.HTTPError as exc:
+            logger.warning("Wikipedia unreachable: %s", exc)
+            raise SourceError("unreachable") from exc
 
     async def _search_titles(
         self, client: httpx.AsyncClient, query: str, limit: int
