@@ -51,11 +51,14 @@ export function AppShell({ children }: AppShellProps) {
       {showSidebar && (
         <aside
           className={cn(
-            "hidden lg:flex flex-col border-r border-sidebar-border bg-sidebar",
+            "relative z-10 hidden lg:flex flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
             "transition-[width] duration-200 ease-in-out",
+            collapsed && "border-r-0",
           )}
           style={{ width: collapsed ? 0 : SIDEBAR_WIDTH }}
           aria-label="Session sidebar"
+          // Collapsed: keep its links out of the tab order and screen readers.
+          inert={collapsed}
         >
           <div
             className="flex h-full flex-col overflow-hidden"

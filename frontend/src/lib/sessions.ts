@@ -1,11 +1,21 @@
 import type { Citation } from "@/types/research";
-import type { Session, SessionDetail, Turn } from "@/types/session";
+import type { Session, SessionDetail, SessionRole, Turn } from "@/types/session";
+
+/** Fired on `window` when the session list may have changed (e.g. a
+ * research run saved a new session); `useSession` reloads on it. */
+export const SESSIONS_CHANGED_EVENT = "sift:sessions-changed";
+
+export function notifySessionsChanged(): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(SESSIONS_CHANGED_EVENT));
+}
 
 /** `GET /api/v1/sessions` item, as returned by the backend. */
 export interface ApiSessionListItem {
   id: string;
   name: string;
   status: string;
+  tags?: string[];
+  role?: SessionRole;
   created_at: string;
   updated_at: string;
 }
@@ -38,6 +48,8 @@ export function toSession(item: ApiSessionListItem): Session {
     title: item.name,
     created_at: item.created_at,
     updated_at: item.updated_at,
+    tags: item.tags ?? [],
+    role: item.role ?? "owner",
   };
 }
 

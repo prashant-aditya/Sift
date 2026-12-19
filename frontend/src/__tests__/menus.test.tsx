@@ -33,6 +33,8 @@ vi.mock("@/hooks/useNotifications", () => ({
     ],
     unreadCount: 1,
     markAsRead: vi.fn(),
+    markAllAsRead: vi.fn(),
+    refresh: vi.fn(async () => {}),
     isLoading: false,
   }),
 }));
@@ -53,5 +55,6 @@ describe("dropdown menus open without crashing", () => {
     await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
     expect(await screen.findByText("Notifications")).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /New findings/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Mark all as read/ })).toBeInTheDocument();
   });
 });

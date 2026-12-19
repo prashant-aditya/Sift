@@ -3,6 +3,7 @@
 import { useState, useCallback, useRef } from "react";
 import { useSSE } from "./useSSE";
 import { sseUrl } from "@/lib/api";
+import { notifySessionsChanged } from "@/lib/sessions";
 import { SOURCE_MAP, SOURCES } from "@/lib/constants";
 import { sourceDisplayName } from "@/hooks/useSources";
 import type {
@@ -151,6 +152,8 @@ export function useResearch(): UseResearchReturn {
         setSourceStatuses((prev) => settlePendingSources(prev, "skipped"));
           setCitations(payload.citations);
           setSessionId(payload.session_id);
+          // A signed-in run saved (or extended) a session: refresh the sidebar.
+          if (payload.session_id) notifySessionsChanged();
           break;
         }
 

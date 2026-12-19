@@ -220,29 +220,6 @@ export function V2Landing({
 
   return (
     <>
-      <nav className="main-nav">
-        <a href="#" className="nav-brand">
-          Sift
-          <span className="brand-badge">
-            <span className="brand-dot" />
-            Beta
-          </span>
-        </a>
-        <div className="nav-links">
-          <a href="#">How it works</a>
-          <a href="#">Sources</a>
-          <a href="#">API</a>
-          <a href="#">Pricing</a>
-        </div>
-        <div className="nav-right">
-          <button className="nav-btn nav-btn-ghost" type="button">
-            Sign in
-          </button>
-          <button className="nav-btn nav-btn-filled" type="button">
-            Get started →
-          </button>
-        </div>
-      </nav>
 
       <div className="page">
         <section className="hero-section">

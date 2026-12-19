@@ -24,6 +24,8 @@ import { FollowUpInput } from "@/components/research/FollowUpInput";
 import { ExportMenu } from "@/components/shared/ExportMenu";
 import { ShareDialog, type Collaborator } from "@/components/shared/ShareDialog";
 import { useSessionDetail } from "@/hooks/useSessionDetail";
+import { useAuth } from "@/hooks/useAuth";
+import { shouldUseMock } from "@/lib/mock-sse";
 import { useResearch } from "@/hooks/useResearch";
 import { SOURCE_MAP, ROUTES } from "@/lib/constants";
 import type { Turn } from "@/types/session";
@@ -326,9 +328,13 @@ export default function SessionDetailPage({
   const { id } = use(params);
   const searchParams = useSearchParams();
   const shareToken = searchParams.get("share");
-  const isSharedView = Boolean(shareToken);
+  const { isAuthenticated } = useAuth();
+  const mock = shouldUseMock();
 
   const { session, isLoading, error } = useSessionDetail(id, { shareToken });
+  const role = session?.role ?? "owner";
+  const signedIn = isAuthenticated || mock;
+  const canFollowUp = signedIn && (role === "owner" || role === "editor");
   const research = useResearch();
   const bottomRef = useRef<HTMLDivElement>(null);
   const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
@@ -393,12 +399,21 @@ export default function SessionDetailPage({
                 })}
               </AvatarGroup>
             ) : null}
-            <ExportMenu sessionId={session.id} sessionTitle={session.title} />
-            <ShareDialog
-              sessionId={session.id}
-              sessionTitle={session.title}
-              onCollaboratorsChange={setCollaborators}
-            />
+            {role !== "owner" ? (
+              <Badge variant="secondary" className="capitalize">
+                {signedIn ? `Shared with you · ${role}` : "Shared session"}
+              </Badge>
+            ) : null}
+            {signedIn ? (
+              <ExportMenu sessionId={session.id} sessionTitle={session.title} />
+            ) : null}
+            {signedIn && role === "owner" ? (
+              <ShareDialog
+                sessionId={session.id}
+                sessionTitle={session.title}
+                onCollaboratorsChange={setCollaborators}
+              />
+            ) : null}
           </>
         }
       />
@@ -424,7 +439,7 @@ export default function SessionDetailPage({
         </div>
       )}
 
-      {!isSharedView ? (
+      {canFollowUp ? (
         <div className="sticky bottom-4">
           <FollowUpInput
             sessionId={followUpSessionId}
@@ -433,9 +448,13 @@ export default function SessionDetailPage({
           />
         </div>
       ) : (
-        <div className="rounded-lg border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
-          This session is in shared view mode. Sign in with edit access to add
-          follow-up queries.
+        <div
+          role="note"
+          className="rounded-lg border bg-muted/30 px-4 py-3 text-sm text-muted-foreground"
+        >
+          {signedIn
+            ? "You have view access to this session. Ask the owner for edit access to add follow-up questions."
+            : "You're viewing a shared session. Sign in to add follow-up questions if the owner gave you edit access."}
         </div>
       )}
     </div>

@@ -8,7 +8,10 @@ import {
   Search,
   MessageSquare,
   Archive,
+  CalendarClock,
   Loader2,
+  Users,
+  SearchX,
 } from "lucide-react";
 import {
   isToday,
@@ -23,6 +26,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn, formatRelativeTime } from "@/lib/utils";
 import { ROUTES } from "@/lib/constants";
+import { EmptyState } from "@/components/shared/EmptyState";
 import type { Session } from "@/types/session";
 
 interface DateGroup {
@@ -131,9 +135,17 @@ export function SessionSidebar({
               ))}
             </div>
           ) : groups.length === 0 ? (
-            <p className="px-4 py-8 text-center text-sm text-muted-foreground">
-              {search ? "No sessions match your search." : "No research sessions yet."}
-            </p>
+            <EmptyState
+              compact
+              className="mx-2 mt-2 border-sidebar-border bg-transparent"
+              icon={search ? SearchX : MessageSquare}
+              title={search ? "No matching sessions" : "No research yet"}
+              description={
+                search
+                  ? "Try a different word from the question."
+                  : "Your questions are saved here as you research."
+              }
+            />
           ) : (
             groups.map((group) => (
               <div key={group.label} className="mb-2">
@@ -196,6 +208,18 @@ function SessionItem({ session, onArchive, onNavigate }: SessionItemProps) {
             <span className="text-xs text-muted-foreground">
               {formatRelativeTime(session.updated_at)}
             </span>
+            {session.role && session.role !== "owner" && (
+              <Badge variant="outline" className="h-4 gap-1 px-1.5 text-[10px]">
+                <Users className="size-2.5" aria-hidden="true" />
+                Shared
+              </Badge>
+            )}
+            {session.tags?.includes("scheduled") && (
+              <Badge variant="outline" className="h-4 gap-1 px-1.5 text-[10px]">
+                <CalendarClock className="size-2.5" aria-hidden="true" />
+                Scheduled
+              </Badge>
+            )}
             {session.query_count !== undefined && (
               <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
                 {session.query_count}
@@ -203,24 +227,27 @@ function SessionItem({ session, onArchive, onNavigate }: SessionItemProps) {
             )}
           </div>
         </div>
-        <button
-          type="button"
-          onClick={handleArchive}
-          disabled={archiving}
-          className={cn(
-            "mt-0.5 shrink-0 rounded-md p-1 text-muted-foreground",
-            "opacity-0 transition-opacity group-hover:opacity-100",
-            "hover:bg-destructive/10 hover:text-destructive",
-            "focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          )}
-          aria-label={`Archive "${session.title}"`}
-        >
-          {archiving ? (
-            <Loader2 className="size-3.5 animate-spin" />
-          ) : (
-            <Archive className="size-3.5" />
-          )}
-        </button>
+        {/* Only the owner can archive. */}
+        {(session.role ?? "owner") === "owner" && (
+          <button
+            type="button"
+            onClick={handleArchive}
+            disabled={archiving}
+            className={cn(
+              "mt-0.5 shrink-0 rounded-md p-1 text-muted-foreground",
+              "opacity-0 transition-opacity group-hover:opacity-100",
+              "hover:bg-destructive/10 hover:text-destructive",
+              "focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            )}
+            aria-label={`Archive "${session.title}"`}
+          >
+            {archiving ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <Archive className="size-3.5" />
+            )}
+          </button>
+        )}
       </Link>
     </li>
   );

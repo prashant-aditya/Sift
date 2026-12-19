@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, useCallback, useEffect, useRef } from "react";
-import { apiFetch } from "@/lib/api";
-import { toSessionDetail, type ApiSessionDetail } from "@/lib/sessions";
+import { ApiError, apiErrorMessage, apiFetch } from "@/lib/api";
+import { shouldUseMock } from "@/lib/mock-sse";
+import { notifySessionsChanged, toSessionDetail, type ApiSessionDetail } from "@/lib/sessions";
 import type { SessionDetail, Turn } from "@/types/session";
 import type { Citation } from "@/types/research";
 
@@ -145,6 +146,16 @@ interface UseSessionDetailReturn {
   refetch: () => Promise<void>;
 }
 
+function sessionErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 401) return "Sign in to see this session.";
+    if (error.status === 404) {
+      return "This session doesn't exist, or it hasn't been shared with you.";
+    }
+  }
+  return apiErrorMessage(error, "Couldn't load this session.");
+}
+
 export function useSessionDetail(
   id: string,
   options?: { shareToken?: string | null },
@@ -157,6 +168,13 @@ export function useSessionDetail(
   const fetchDetail = useCallback(async () => {
     setIsLoading(true);
     setError(null);
+    if (shouldUseMock()) {
+      const mock = getMockSessionDetail(id);
+      setSession(mock);
+      setError(mock ? null : "Session not found");
+      setIsLoading(false);
+      return;
+    }
     try {
       const shareToken = options?.shareToken?.trim();
       const path = shareToken
@@ -166,13 +184,11 @@ export function useSessionDetail(
         : `/api/v1/sessions/${encodeURIComponent(id)}`;
       const data = await apiFetch<ApiSessionDetail>(path);
       setSession(toSessionDetail(data));
-    } catch {
-      const mock = getMockSessionDetail(id);
-      if (mock) {
-        setSession(mock);
-      } else {
-        setError("Session not found");
-      }
+      // Opening a share link signed in joins the session: refresh the sidebar.
+      if (shareToken) notifySessionsChanged();
+    } catch (e) {
+      setSession(null);
+      setError(sessionErrorMessage(e));
     } finally {
       setIsLoading(false);
     }

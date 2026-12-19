@@ -5,6 +5,7 @@ import { AlertTriangle, RefreshCw, SearchX, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState } from "@/components/shared/EmptyState";
 import {
   Collapsible,
   CollapsibleContent,
@@ -49,29 +50,20 @@ function ResearchSkeleton() {
 
 function NoResultsState({ onRetry }: { onRetry?: () => void }) {
   return (
-    <div
-      role="status"
-      className="flex flex-col items-center justify-center py-16 text-center"
-    >
-      <div className="mb-4 rounded-full bg-muted p-4">
-        <SearchX className="size-8 text-muted-foreground" aria-hidden="true" />
-      </div>
-      <h2 className="text-lg font-semibold">No results found</h2>
-      <p className="mt-2 max-w-md text-sm text-muted-foreground">
-        No sources returned results. Try a different query or adjust your source
-        selection.
-      </p>
-      {onRetry && (
-        <Button
-          variant="outline"
-          onClick={onRetry}
-          className="mt-6 touch-target"
-        >
-          <RefreshCw className="mr-2 size-4" aria-hidden="true" />
-          Try again
-        </Button>
-      )}
-    </div>
+    <EmptyState
+      className="my-8"
+      icon={SearchX}
+      title="No results found"
+      description="No sources returned results. Try a different query or adjust your source selection."
+      action={
+        onRetry ? (
+          <Button variant="outline" onClick={onRetry} className="touch-target">
+            <RefreshCw className="mr-2 size-4" aria-hidden="true" />
+            Try again
+          </Button>
+        ) : undefined
+      }
+    />
   );
 }
 

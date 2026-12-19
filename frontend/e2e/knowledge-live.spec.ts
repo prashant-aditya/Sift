@@ -34,6 +34,20 @@ test("graph, entity detail and session filter use the backend", async ({ page })
   expect(total).toBe(body.nodes.length);
   expect(total).toBeGreaterThan(0);
 
+  // The session filter loads /sessions/{id}/graph. Scoping to one session also
+  // keeps the graph under the 100-node canvas threshold, so nodes are buttons.
+  const select = page.getByRole("combobox", { name: "Filter graph by session" });
+  const pickSession = async (name: RegExp) => {
+    await select.click();
+    const sessionGraph = page.waitForResponse((r) => /\/api\/v1\/sessions\/[^/]+\/graph$/.test(r.url()));
+    await page.getByRole("option", { name }).first().click();
+    const scoped = await (await sessionGraph).json();
+    await expect(counts(page)).toHaveText(new RegExp(`^${scoped.nodes.length} nodes`));
+    expect(scoped.nodes.length).toBeLessThan(total);
+    await expect(select).toHaveText(name);
+  };
+  await pickSession(/Kafka vs RabbitMQ/);
+
   // Entity detail comes from /knowledge/entities/{name}: aliases and timeline.
   const kafka = page.getByRole("button", { name: "Entity kafka, technology" });
   await kafka.focus();
@@ -49,15 +63,7 @@ test("graph, entity detail and session filter use the backend", async ({ page })
   await expect(timeline).toContainText("Kafka vs RabbitMQ for event streaming");
   await page.keyboard.press("Escape");
 
-  // Session filter loads /sessions/{id}/graph.
-  const select = page.getByRole("combobox", { name: "Filter graph by session" });
-  await select.click();
-  const sessionGraph = page.waitForResponse((r) => /\/api\/v1\/sessions\/[^/]+\/graph$/.test(r.url()));
-  await page.getByRole("option", { name: /PostgreSQL MVCC/ }).click();
-  const scoped = await (await sessionGraph).json();
-  await expect(counts(page)).toHaveText(new RegExp(`^${scoped.nodes.length} nodes`));
-  expect(scoped.nodes.length).toBeLessThan(total);
-  await expect(select).toHaveText(/PostgreSQL MVCC/);
+  await pickSession(/PostgreSQL MVCC/);
 
   // Background entity extraction can grow the graph mid-test, so compare
   // with what the page itself received, not the count from page load.

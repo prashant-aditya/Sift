@@ -23,5 +23,5 @@ test("protected pages render with a session cookie", async ({
   await addSessionCookie(context, baseURL!);
   await page.goto("/dashboard");
   await expect(page).toHaveURL(/\/dashboard$/);
-  await expect(page.getByText("Research activity")).toBeVisible();
+  await expect(page.getByText("Research activity", { exact: true })).toBeVisible();
 });

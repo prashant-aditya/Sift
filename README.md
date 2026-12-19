@@ -579,7 +579,7 @@ The frontend is developed independently from the backend. Where the backend isn'
 ### Phase 2 Exit Criteria
 
 - [ ] All 7 days (Days 8–14) completed
-- [ ] AppShell: authenticated users see 280px collapsible session sidebar; anonymous users see clean header only
+- [x] AppShell: authenticated users see 280px collapsible session sidebar; anonymous users see clean header only — checked signed in and signed out on `/` and `/dashboard`, including collapse/expand and the mobile menu (`e2e/app-shell.spec.ts`); a collapsed sidebar is `inert`, so its links leave the tab order
 - [ ] Session sidebar loads, groups by date (Today/Yesterday/This Week/Older), click to view
 - [ ] Session detail page shows full conversation with past turns (query bubble + markdown + citations)
 - [ ] Follow-up questions stream below previous answer; conversation grows with `PastTurnView`
@@ -833,22 +833,22 @@ The frontend is developed independently from the backend. Where the backend isn'
 - [x] Fix any remaining issues
 
 **Checkpoint:**
-- [x] Phase 3 exit criteria met (below)
+- [ ] Phase 3 exit criteria met (below) — all but "responsive and dark-mode", which waits for the M4.5 redesign
 
 ---
 
 ### Phase 3 Exit Criteria
 
-- [ ] All 10 days (Days 15–24) completed
+- [x] All 10 days (Days 15–24) completed
 - [x] Knowledge graph renders <1s with 200 nodes, interactive (drag/zoom/click/hover) — first frame 110–250 ms after data in `next dev` (`e2e/knowledge.spec.ts`)
 - [x] Entity detail panel shows all fields with working navigation — aliases, stats, research timeline linking to sessions, related entities (`GET /knowledge/entities/{name}`)
 - [x] Graph filters work (type, session, min mentions) — checked in mock mode and against the real backend (`e2e/knowledge-live.spec.ts`)
-- [ ] Dashboard shows 5 chart/stat components with real or mock data
+- [x] Dashboard shows 5 chart/stat components with real or mock data — real data from `GET /analytics`; sample data only in mock mode; an empty state for a new account (`e2e/phase3-live.spec.ts`)
 - [x] Export triggers file downloads (Markdown, JSON, Obsidian) — Markdown, JSON and the Obsidian ZIP download from the real backend, with loading/success/error toasts (`e2e/export.spec.ts`); the vault's wikilinks are checked by the backend tests
-- [ ] Share dialog generates and copies link
-- [ ] Scheduled research UI: create, edit, pause, delete
-- [ ] Notification bell with unread count and dropdown
-- [ ] All pages responsive and dark-mode compatible
+- [x] Share dialog generates and copies link — checked with a second signed-in user: the viewer link opens read-only, the session appears in their sidebar marked Shared, and the owner sees them under People with access and can remove them or turn links off
+- [x] Scheduled research UI: create, edit, pause, delete — against the real backend, plus "Run now"; a run creates a session tagged Scheduled and a notification that opens it
+- [x] Notification bell with unread count and dropdown — real notifications, refreshed when opened, "Mark all as read"
+- [ ] All pages responsive and dark-mode compatible — not yet: the homepage's landing styles leak into the app in light mode; fixed by the M4.5 redesign
 
 ---
 ---
@@ -924,15 +924,15 @@ The frontend is developed independently from the backend. Where the backend isn'
 - [ ] Update `NotificationBell` to include proactive suggestion notifications
 
 **Afternoon — Reusable EmptyState:**
-- [ ] Create `components/shared/EmptyState.tsx`:
+- [x] Create `components/shared/EmptyState.tsx`:
   - Props: `icon`, `title`, `description`, `action?` (button)
   - Used on: knowledge graph (no entities), dashboard (no data), sessions (no history), schedules (none created)
-- [ ] Apply to all pages that need empty states
+- [x] Apply to all pages that need empty states — knowledge graph, dashboard, session sidebar, schedules, and no search results
 
 **Checkpoint:**
 - [ ] Suggestion cards render on dashboard with mock or real data
 - [ ] "Research Now" triggers research
-- [ ] EmptyState renders on all pages when no data
+- [x] EmptyState renders on all pages when no data — checked live with a new account (`e2e/phase3-live.spec.ts`)
 
 ---
 

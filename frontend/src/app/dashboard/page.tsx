@@ -1,6 +1,12 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Link from "next/link";
+import { BarChart3 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/shared/EmptyState";
+import { isEmptyAnalytics } from "@/lib/analytics";
+import { ROUTES } from "@/lib/constants";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SourcePerformance } from "@/components/dashboard/SourcePerformance";
 import { CacheStats } from "@/components/dashboard/CacheStats";
@@ -13,6 +19,17 @@ const ActivityChart = dynamic(
     import("@/components/dashboard/ActivityChart").then((m) => m.ActivityChart),
   { ssr: false, loading: () => <div className="h-64 w-full animate-pulse rounded-md bg-muted" /> },
 );
+
+function DashboardHeading() {
+  return (
+    <div className="mb-4">
+      <h1 className="text-xl font-semibold tracking-tight">Dashboard</h1>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Your research activity, sources and knowledge graph.
+      </p>
+    </div>
+  );
+}
 
 function SkeletonCard({ title, heightClass }: { title: string; heightClass: string }) {
   return (
@@ -32,7 +49,8 @@ export default function DashboardPage() {
 
   if (status === "loading" || status === "idle") {
     return (
-      <main className="mx-auto w-full max-w-6xl px-4 py-6">
+      <main className="mx-auto w-full max-w-6xl px-4 py-6" aria-busy="true">
+        <DashboardHeading />
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <SkeletonCard title="Research activity" heightClass="h-64" />
           <SkeletonCard title="Source performance" heightClass="h-64" />
@@ -47,9 +65,10 @@ export default function DashboardPage() {
   if (status === "error") {
     return (
       <main className="mx-auto w-full max-w-6xl px-4 py-6">
+        <DashboardHeading />
         <Card>
           <CardHeader>
-            <CardTitle>Dashboard</CardTitle>
+            <CardTitle>Couldn&apos;t load analytics</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="space-y-2">
@@ -74,8 +93,27 @@ export default function DashboardPage() {
     return null;
   }
 
+  if (isEmptyAnalytics(data)) {
+    return (
+      <main className="mx-auto w-full max-w-6xl px-4 py-6">
+        <DashboardHeading />
+        <EmptyState
+          icon={BarChart3}
+          title="No research yet"
+          description="Your charts fill in as you research: activity, source speed, cache hits and the entities you meet most."
+          action={
+            <Button nativeButton={false} render={<Link href={ROUTES.home} />}>
+              Start researching
+            </Button>
+          }
+        />
+      </main>
+    );
+  }
+
   return (
     <main className="mx-auto w-full max-w-6xl px-4 py-6">
+      <DashboardHeading />
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Card>
           <CardHeader>

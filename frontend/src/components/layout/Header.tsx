@@ -18,7 +18,7 @@ export function Header({ mobileNavSlot, sidebarToggleSlot }: HeaderProps) {
 
   return (
     <header
-      className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4"
+      className="relative z-10 flex h-12 shrink-0 items-center gap-2 border-b border-border bg-background px-4 text-foreground"
       role="banner"
     >
       {sidebarToggleSlot}

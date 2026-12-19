@@ -22,9 +22,20 @@ describe("session mapping", () => {
         title: "Kafka vs RabbitMQ",
         created_at: base.created_at,
         updated_at: base.updated_at,
+        tags: [],
+        role: "owner",
       },
     ]);
     expect(sessions[0].query_count).toBeUndefined();
+  });
+
+  it("keeps tags and the caller's role for shared sessions", () => {
+    const [shared] = toSessions({
+      data: [{ ...base, tags: ["scheduled"], role: "viewer" }],
+      meta: { page: 1, per_page: 20 },
+    });
+    expect(shared.tags).toEqual(["scheduled"]);
+    expect(shared.role).toBe("viewer");
   });
 
   it("returns an empty list for an unexpected payload", () => {

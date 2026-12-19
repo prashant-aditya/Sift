@@ -1,15 +1,30 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Controller, useForm } from "react-hook-form";
-import { Edit2, Trash2 } from "lucide-react";
+import { CalendarClock, Edit2, Play, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 
-import { ROUTES, SOURCES } from "@/lib/constants";
-import type { ResearchSchedule, ScheduleFrequency, ScheduleInput } from "@/lib/schedules";
-import { scheduleFrequencySchema } from "@/lib/schedules";
+import { ROUTES } from "@/lib/constants";
+import { apiErrorMessage } from "@/lib/api";
+import {
+  createSchedule as apiCreateSchedule,
+  deleteSchedule as apiDeleteSchedule,
+  listSchedules,
+  runScheduleNow,
+  scheduleFrequencySchema,
+  updateSchedule,
+  type ResearchSchedule,
+  type ScheduleFrequency,
+  type ScheduleInput,
+  type SchedulePatch,
+} from "@/lib/schedules";
+import { useSources } from "@/hooks/useSources";
+import { EmptyState } from "@/components/shared/EmptyState";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -53,30 +68,17 @@ function parseTopics(raw: string): string[] {
     .filter(Boolean);
 }
 
-function fmtLastRun(lastRun: string | null): string {
-  if (!lastRun) return "Never";
-  const d = new Date(lastRun);
+function fmtTime(iso: string | null | undefined, empty: string): string {
+  if (!iso) return empty;
+  const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString();
-}
-
-async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...init?.headers,
-    },
+  return d.toLocaleString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
   });
-  if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as unknown;
-    throw new Error(
-      typeof body === "object" && body && "message" in body
-        ? String((body as { message: unknown }).message)
-        : `Request failed (${res.status})`,
-    );
-  }
-  return (await res.json()) as T;
 }
 
 function ScheduleForm({
@@ -90,6 +92,13 @@ function ScheduleForm({
   onSubmit: (input: ScheduleInput) => Promise<void>;
   submitting: boolean;
 }) {
+  // Unique per form: the create form and the edit dialog are on screen together.
+  const uid = useId();
+  const ids = {
+    template: `${uid}-template`,
+    topics: `${uid}-topics`,
+    frequency: `${uid}-frequency`,
+  };
   const {
     register,
     handleSubmit,
@@ -117,7 +126,8 @@ function ScheduleForm({
     });
   }, [defaultValues, reset]);
 
-  const sourceOptions = useMemo(() => SOURCES.map((s) => s.name), []);
+  const { sources } = useSources();
+  const sourceOptions = useMemo(() => sources.map((s) => s.name), [sources]);
 
   return (
     <form
@@ -133,11 +143,11 @@ function ScheduleForm({
       })}
     >
       <div className="grid gap-1.5">
-        <label className="text-sm font-medium" htmlFor="query_template">
+        <label className="text-sm font-medium" htmlFor={ids.template}>
           Query template
         </label>
         <Input
-          id="query_template"
+          id={ids.template}
           placeholder='e.g. "Latest developments in {topic}"'
           {...register("query_template")}
           aria-invalid={!!errors.query_template}
@@ -148,11 +158,11 @@ function ScheduleForm({
       </div>
 
       <div className="grid gap-1.5">
-        <label className="text-sm font-medium" htmlFor="topics_raw">
+        <label className="text-sm font-medium" htmlFor={ids.topics}>
           Topics
         </label>
         <Input
-          id="topics_raw"
+          id={ids.topics}
           placeholder="e.g. RAG systems, vector databases"
           {...register("topics_raw")}
           aria-invalid={!!errors.topics_raw}
@@ -167,7 +177,9 @@ function ScheduleForm({
       </div>
 
       <div className="grid gap-1.5">
-        <label className="text-sm font-medium">Frequency</label>
+        <span className="text-sm font-medium" id={ids.frequency}>
+          Frequency
+        </span>
         <Controller
           name="frequency"
           control={control}
@@ -176,12 +188,12 @@ function ScheduleForm({
               value={field.value}
               onValueChange={(v) => field.onChange(v as ScheduleFrequency)}
             >
-              <SelectTrigger className="w-full">
+              <SelectTrigger className="w-full" aria-labelledby={ids.frequency}>
                 <SelectValue placeholder="Select frequency" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="daily">Daily</SelectItem>
-                <SelectItem value="weekly">Weekly</SelectItem>
+                <SelectItem value="daily">Daily at 07:00 UTC</SelectItem>
+                <SelectItem value="weekly">Weekly at 07:00 UTC</SelectItem>
               </SelectContent>
             </Select>
           )}
@@ -204,14 +216,17 @@ function ScheduleForm({
           control={control}
           render={({ field }) => (
             <div className="grid gap-2 sm:grid-cols-2">
-              {SOURCES.map((s) => {
+              {sources.map((s) => {
                 const checked = field.value?.includes(s.name) ?? false;
+                const unavailable = s.available === false;
                 return (
                   <label
                     key={s.name}
-                    className="flex items-center gap-2 rounded-lg border border-border/60 bg-card/40 px-3 py-2"
+                    title={unavailable ? (s.unavailableReason ?? "Unavailable") : undefined}
+                    className="flex items-center gap-2 rounded-lg border border-border/60 bg-card/40 px-3 py-2 has-[:disabled]:opacity-50"
                   >
                     <Checkbox
+                      disabled={unavailable && !checked}
                       checked={checked}
                       onCheckedChange={(next) => {
                         const nextChecked = Boolean(next);
@@ -252,12 +267,9 @@ export default function SchedulesPage() {
     setLoading(true);
     setError(null);
     try {
-      const data = await fetchJson<ResearchSchedule[]>("/api/v1/schedules", {
-        cache: "no-store",
-      });
-      setSchedules(data);
+      setSchedules(await listSchedules());
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load schedules");
+      setError(apiErrorMessage(e, "Couldn't load your schedules."));
     } finally {
       setLoading(false);
     }
@@ -277,13 +289,13 @@ export default function SchedulesPage() {
       setCreating(true);
       setError(null);
       try {
-        const created = await fetchJson<ResearchSchedule>("/api/v1/schedules", {
-          method: "POST",
-          body: JSON.stringify(input),
-        });
+        const created = await apiCreateSchedule(input);
         setSchedules((prev) => [created, ...prev]);
+        toast.success("Schedule created", {
+          description: `First run ${fmtTime(created.next_run, "soon")}.`,
+        });
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Failed to create schedule");
+        setError(apiErrorMessage(e, "Couldn't create the schedule."));
       } finally {
         setCreating(false);
       }
@@ -291,12 +303,22 @@ export default function SchedulesPage() {
     [],
   );
 
-  const patchSchedule = useCallback(async (id: string, patch: Partial<ScheduleInput> & { is_active?: boolean }) => {
-    const updated = await fetchJson<ResearchSchedule>(`/api/v1/schedules/${id}`, {
-      method: "PATCH",
-      body: JSON.stringify(patch),
-    });
+  const patchSchedule = useCallback(async (id: string, patch: SchedulePatch) => {
+    const updated = await updateSchedule(id, patch);
     setSchedules((prev) => prev.map((s) => (s.id === id ? updated : s)));
+    return updated;
+  }, []);
+
+  const runNow = useCallback(async (schedule: ResearchSchedule) => {
+    setError(null);
+    try {
+      await runScheduleNow(schedule.id);
+      toast.success("Run started", {
+        description: "You'll get a notification when the briefing is ready.",
+      });
+    } catch (e) {
+      setError(apiErrorMessage(e, "Couldn't start the run."));
+    }
   }, []);
 
   const deleteSchedule = useCallback(
@@ -305,10 +327,11 @@ export default function SchedulesPage() {
       if (!ok) return;
       setError(null);
       try {
-        await fetchJson<{ ok: true }>(`/api/v1/schedules/${id}`, { method: "DELETE" });
+        await apiDeleteSchedule(id);
         setSchedules((prev) => prev.filter((s) => s.id !== id));
+        toast.success("Schedule deleted");
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Failed to delete schedule");
+        setError(apiErrorMessage(e, "Couldn't delete the schedule."));
       }
     },
     [],
@@ -361,23 +384,39 @@ export default function SchedulesPage() {
             {loading ? (
               <p className="text-sm text-muted-foreground">Loading…</p>
             ) : schedules.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No schedules yet.</p>
+              <EmptyState
+                compact
+                icon={CalendarClock}
+                title="No schedules yet"
+                description="Create one to get a research briefing every day or week."
+              />
             ) : (
-              <div className="grid gap-3">
+              <ul className="grid gap-3" aria-label="Your schedules">
                 {schedules.map((s) => (
-                  <div
+                  <li
                     key={s.id}
                     className="rounded-lg border border-border/60 bg-card/40 px-4 py-3"
                   >
                     <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="truncate font-medium">{s.query_template}</p>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          <span className="font-medium text-foreground/80">Frequency:</span>{" "}
-                          {s.frequency} ·{" "}
-                          <span className="font-medium text-foreground/80">Last run:</span>{" "}
-                          {fmtLastRun(s.last_run)}
+                      <div className="min-w-0 space-y-1">
+                        <p className="truncate font-medium" title={s.query_template}>
+                          {s.query_template}
                         </p>
+                        <div className="flex flex-wrap gap-1">
+                          {s.topics.map((t) => (
+                            <Badge key={t} variant="secondary">
+                              {t}
+                            </Badge>
+                          ))}
+                        </div>
+                        <dl className="grid grid-cols-[auto_1fr] gap-x-2 text-xs text-muted-foreground">
+                          <dt className="font-medium text-foreground/80">Runs</dt>
+                          <dd className="capitalize">{s.frequency}</dd>
+                          <dt className="font-medium text-foreground/80">Next</dt>
+                          <dd>{s.is_active ? fmtTime(s.next_run, "—") : "Paused"}</dd>
+                          <dt className="font-medium text-foreground/80">Last</dt>
+                          <dd>{fmtTime(s.last_run, "Never")}</dd>
+                        </dl>
                       </div>
 
                       <div className="flex items-center gap-2">
@@ -390,10 +429,9 @@ export default function SchedulesPage() {
                             onCheckedChange={async (next) => {
                               try {
                                 await patchSchedule(s.id, { is_active: Boolean(next) });
+                                toast.success(next ? "Schedule resumed" : "Schedule paused");
                               } catch (e) {
-                                setError(
-                                  e instanceof Error ? e.message : "Failed to update schedule",
-                                );
+                                setError(apiErrorMessage(e, "Couldn't update the schedule."));
                               }
                             }}
                             aria-label={s.is_active ? "Pause schedule" : "Resume schedule"}
@@ -439,12 +477,9 @@ export default function SchedulesPage() {
                                   try {
                                     await patchSchedule(editingSchedule.id, input);
                                     setEditingId(null);
+                                    toast.success("Schedule saved");
                                   } catch (e) {
-                                    setError(
-                                      e instanceof Error
-                                        ? e.message
-                                        : "Failed to update schedule",
-                                    );
+                                    setError(apiErrorMessage(e, "Couldn't save the schedule."));
                                   } finally {
                                     setSavingEdit(false);
                                   }
@@ -453,6 +488,16 @@ export default function SchedulesPage() {
                             )}
                           </DialogContent>
                         </Dialog>
+
+                        <Button
+                          variant="outline"
+                          size="icon-sm"
+                          onClick={() => void runNow(s)}
+                          aria-label="Run schedule now"
+                          title="Run now"
+                        >
+                          <Play className="size-4" />
+                        </Button>
 
                         <Button
                           variant="destructive"
@@ -464,9 +509,9 @@ export default function SchedulesPage() {
                         </Button>
                       </div>
                     </div>
-                  </div>
+                  </li>
                 ))}
-              </div>
+              </ul>
             )}
 
             <div className="mt-4 flex items-center justify-end">
