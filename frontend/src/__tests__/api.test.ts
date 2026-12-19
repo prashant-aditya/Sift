@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { apiFetch, getAuthHeaders } from "@/lib/api";
+import { resetAuthSession } from "@/lib/auth-session";
 
 const { getSession } = vi.hoisted(() => ({ getSession: vi.fn() }));
 
 vi.mock("@/lib/supabase", () => ({
-  createClient: () => ({ auth: { getSession } }),
+  createClient: () => ({ auth: { getSession, onAuthStateChange: vi.fn() } }),
 }));
 
 describe("api", () => {
@@ -13,6 +14,7 @@ describe("api", () => {
   afterEach(() => {
     globalThis.fetch = originalFetch;
     getSession.mockReset();
+    resetAuthSession();
   });
 
   it("builds a bearer header from the Supabase session", async () => {

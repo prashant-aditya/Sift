@@ -109,4 +109,20 @@ describe("SourceIndicator", () => {
     expect(screen.getByText("Reddit")).toBeInTheDocument();
     expect(screen.getByText("ArXiv")).toBeInTheDocument();
   });
+
+  it("labels cached and skipped sources without a spinner", () => {
+    const statuses: SourceStatus[] = [
+      makeStatus({ name: "arxiv", displayName: "ArXiv", status: "cached" }),
+      makeStatus({ name: "reddit", displayName: "Reddit", status: "skipped" }),
+    ];
+    const { container } = render(<SourceIndicator sourceStatuses={statuses} />);
+
+    expect(
+      screen.getByRole("status", { name: "ArXiv: From cache" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("status", { name: "Reddit: Not searched" }),
+    ).toBeInTheDocument();
+    expect(container.querySelector(".animate-spin")).toBeNull();
+  });
 });

@@ -1,6 +1,12 @@
 "use client";
 
-import { Loader2, Check, AlertCircle } from "lucide-react";
+import {
+  Loader2,
+  Check,
+  AlertCircle,
+  History,
+  CircleDashed,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SOURCE_MAP } from "@/lib/constants";
 import {
@@ -26,6 +32,10 @@ function SourcePill({ source }: { source: SourceStatus }) {
         ? "Searching"
         : source.status === "done"
           ? `Done: ${source.resultsCount ?? 0} results`
+          : source.status === "cached"
+            ? "From cache"
+            : source.status === "skipped"
+              ? "Not searched"
           : `Error: ${source.error ?? "Unknown error"}`;
 
   const pill = (
@@ -48,13 +58,21 @@ function SourcePill({ source }: { source: SourceStatus }) {
           "border border-green-500/30 bg-green-500/10 text-green-600 dark:text-green-400",
         source.status === "error" &&
           "border border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400",
+        source.status === "cached" &&
+          "border border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
+        source.status === "skipped" &&
+          "border border-dashed border-border bg-muted/40 text-muted-foreground",
       )}
+      title={
+        source.status === "cached"
+          ? "Answer reused from a recent search"
+          : source.status === "skipped"
+            ? "This source did not report before the answer finished"
+            : undefined
+      }
     >
       {Icon && source.status === "waiting" && (
-        <Icon
-          className={cn("size-3", config?.textClass)}
-          aria-hidden="true"
-        />
+        <Icon className={cn("size-3", config?.textClass)} aria-hidden="true" />
       )}
 
       {source.status === "searching" && (
@@ -72,11 +90,20 @@ function SourcePill({ source }: { source: SourceStatus }) {
         <AlertCircle className="size-3" aria-hidden="true" />
       )}
 
+      {source.status === "cached" && (
+        <History className="size-3" aria-hidden="true" />
+      )}
+
+      {source.status === "skipped" && (
+        <CircleDashed className="size-3" aria-hidden="true" />
+      )}
+
       <span>{source.displayName}</span>
 
       {source.status === "done" && source.resultsCount != null && (
         <span className="text-[10px] opacity-70">
-          {source.resultsCount} · {source.latencyMs}ms
+          {source.resultsCount}
+          {source.latencyMs != null && ` · ${source.latencyMs}ms`}
         </span>
       )}
     </div>

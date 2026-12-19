@@ -4,11 +4,13 @@ import { useState, useCallback, useRef } from "react";
 import { useSSE } from "./useSSE";
 import { sseUrl } from "@/lib/api";
 import { SOURCE_MAP, SOURCES } from "@/lib/constants";
+import { sourceDisplayName } from "@/hooks/useSources";
 import type {
   ResearchPhase,
   ResearchDepth,
   Citation,
   SourceStatus,
+  SourceSearchStatus,
   StatusEventData,
   SourceCompleteEventData,
   SourceErrorEventData,
@@ -47,13 +49,29 @@ function normalizeSourceName(name: string): string {
 function buildInitialSourceStatuses(sourceNames: string[]): SourceStatus[] {
   return sourceNames.map((name) => {
     const normalized = normalizeSourceName(name);
-    const config = SOURCE_MAP[normalized] ?? SOURCES.find((s) => s.name === normalized);
+    const config =
+      SOURCE_MAP[normalized] ?? SOURCES.find((s) => s.name === normalized);
     return {
       name: normalized,
-      displayName: config?.displayName ?? normalized,
+      displayName:
+        config?.displayName ?? sourceDisplayName(normalized) ?? normalized,
       status: "waiting" as const,
     };
   });
+}
+
+const PENDING: ReadonlySet<SourceSearchStatus> = new Set([
+  "waiting",
+  "searching",
+]);
+
+/** Settle every source that never reported, so no pill spins forever. */
+export function settlePendingSources(
+  statuses: SourceStatus[],
+  status: "cached" | "skipped",
+): SourceStatus[] {
+  if (!statuses.some((s) => PENDING.has(s.status))) return statuses;
+  return statuses.map((s) => (PENDING.has(s.status) ? { ...s, status } : s));
 }
 
 function parseEventData<T>(raw: string): T {
@@ -71,8 +89,7 @@ export function useResearch(): UseResearchReturn {
 
   const tokensRef = useRef("");
 
-  const handleEvent = useCallback(
-    (event: { event: string; data: string }) => {
+  const handleEvent = useCallback((event: { event: string; data: string }) => {
       const { event: eventType, data: raw } = event;
 
       switch (eventType) {
@@ -86,6 +103,8 @@ export function useResearch(): UseResearchReturn {
                 s.status === "waiting" ? { ...s, status: "searching" } : s,
               ),
             );
+        } else if (payload.phase === "cached") {
+          setSourceStatuses((prev) => settlePendingSources(prev, "cached"));
           }
           break;
         }
@@ -129,6 +148,7 @@ export function useResearch(): UseResearchReturn {
         case "complete": {
           const payload = parseEventData<CompleteEventData>(raw);
           setPhase("complete");
+        setSourceStatuses((prev) => settlePendingSources(prev, "skipped"));
           setCitations(payload.citations);
           setSessionId(payload.session_id);
           break;
@@ -137,6 +157,7 @@ export function useResearch(): UseResearchReturn {
         case "error": {
           const payload = parseEventData<ErrorEventData>(raw);
           setPhase("error");
+        setSourceStatuses((prev) => settlePendingSources(prev, "skipped"));
           setError(payload.message);
           break;
         }
@@ -177,11 +198,13 @@ export function useResearch(): UseResearchReturn {
           break;
         }
       }
-    },
-    [],
-  );
+  }, []);
 
-  const { start: sseStart, abort: sseAbort, isConnected } = useSSE({
+  const {
+    start: sseStart,
+    abort: sseAbort,
+    isConnected,
+  } = useSSE({
     url: "",
     method: "POST",
     onEvent: handleEvent,

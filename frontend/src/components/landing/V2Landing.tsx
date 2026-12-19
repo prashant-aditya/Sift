@@ -9,18 +9,21 @@ import {
   type KeyboardEvent,
 } from "react";
 import type { ResearchDepth } from "@/types/research";
+import { useSources } from "@/hooks/useSources";
 
 const MIN_CHARS = 3;
 const MAX_CHARS = 2000;
 const CHAR_COUNT_THRESHOLD = 1900;
 
-const SOURCES_V2 = [
-  { name: "duckduckgo", className: "src src-ddg", icon: "◉", label: "DuckDuckGo" },
-  { name: "reddit", className: "src src-reddit", icon: "◎", label: "Reddit" },
-  { name: "hackernews", className: "src src-hn", icon: "▲", label: "HackerNews" },
-  { name: "arxiv", className: "src src-arxiv", icon: "∂", label: "ArXiv" },
-  { name: "wikipedia", className: "src src-wiki", icon: "⊞", label: "Wikipedia" },
-] as const;
+// Chip styles for the built-in sources; plugin sources share one style.
+const SOURCE_STYLES: Record<string, { className: string; icon: string }> = {
+  duckduckgo: { className: "src-ddg", icon: "◉" },
+  reddit: { className: "src-reddit", icon: "◎" },
+  hackernews: { className: "src-hn", icon: "▲" },
+  arxiv: { className: "src-arxiv", icon: "∂" },
+  wikipedia: { className: "src-wiki", icon: "⊞" },
+};
+const PLUGIN_STYLE = { className: "src-plugin", icon: "◇" };
 
 const PLACEHOLDERS = [
   "What would you like to research?",
@@ -53,16 +56,26 @@ export function V2Landing({
     const q = url.searchParams.get("q");
     return q ? q.slice(0, MAX_CHARS) : "";
   });
-  const [activeSources, setActiveSources] = useState<Set<string>>(
-    () => new Set(SOURCES_V2.map((s) => s.name)),
+  // GET /sources: built-ins and plugins, with availability.
+  const { sources } = useSources();
+  const availableSources = useMemo(
+    () => sources.filter((s) => s.available !== false).map((s) => s.name),
+    [sources],
   );
+  // Track what the user switched off, so sources that load later (plugins)
+  // start selected.
+  const [deselected, setDeselected] = useState<Set<string>>(() => new Set());
+  const activeSources = useMemo(() => {
+    const selected = availableSources.filter((n) => !deselected.has(n));
+    return selected.length > 0 ? selected : availableSources;
+  }, [availableSources, deselected]);
   const [depth, setDepth] = useState<ResearchDepth>("standard");
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
 
   const canSubmit =
-    query.trim().length >= MIN_CHARS && activeSources.size > 0 && !isStreaming;
+    query.trim().length >= MIN_CHARS && activeSources.length > 0 && !isStreaming;
 
   const charCount = query.length;
   const showCharCount = charCount > CHAR_COUNT_THRESHOLD;
@@ -81,23 +94,27 @@ export function V2Landing({
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [query]);
 
-  const toggleSource = useCallback((name: string) => {
-    setActiveSources((prev) => {
-      const next = new Set(prev);
-      if (next.has(name)) {
-        if (next.size <= 1) return next;
-        next.delete(name);
-      } else {
-        next.add(name);
-      }
-      return next;
-    });
-  }, []);
+  const toggleSource = useCallback(
+    (name: string) => {
+      if (!availableSources.includes(name)) return;
+      setDeselected((prev) => {
+        const next = new Set(prev);
+        if (next.has(name)) {
+          next.delete(name);
+        } else if (activeSources.length > 1) {
+          // Keep at least one source selected.
+          next.add(name);
+        }
+        return next;
+      });
+    },
+    [availableSources, activeSources.length],
+  );
 
   const handleSubmit = useCallback(() => {
     const trimmed = query.trim();
     if (trimmed.length < MIN_CHARS) return;
-    onSubmit(trimmed, Array.from(activeSources), depth);
+    onSubmit(trimmed, activeSources, depth);
   }, [query, activeSources, depth, onSubmit]);
 
   const handleKeyDown = useCallback(
@@ -248,7 +265,7 @@ export function V2Landing({
             <div className="stats">
               <div className="stat">
                 <span className="stat-num" id="s1">
-                  5
+                  {availableSources.length}
                 </span>
                 <span className="stat-label">Sources</span>
               </div>
@@ -298,22 +315,41 @@ export function V2Landing({
                 </div>
 
                 <div className="search-controls" role="group" aria-label="Sources">
-                  {SOURCES_V2.map((s) => {
-                    const on = activeSources.has(s.name);
+                  {sources.map((s) => {
+                    const style = SOURCE_STYLES[s.name] ?? PLUGIN_STYLE;
+                    const unavailable = s.available === false;
+                    const reason = s.unavailableReason || "not available on this server";
+                    const on = !unavailable && activeSources.includes(s.name);
+                    const reasonId = `src-reason-${s.name}`;
                     return (
                       <button
                         key={s.name}
                         type="button"
-                        className={`${s.className}${on ? "" : " off"}`}
+                        className={`src ${style.className}${on ? "" : " off"}${
+                          unavailable ? " unavailable" : ""
+                        }`}
                         onClick={() => toggleSource(s.name)}
                         role="switch"
                         aria-checked={on}
+                        aria-label={`Toggle ${s.displayName} source`}
+                        aria-disabled={unavailable || undefined}
+                        aria-describedby={unavailable ? reasonId : undefined}
+                        title={
+                          unavailable
+                            ? `${s.displayName} is unavailable: ${reason}`
+                            : s.description
+                        }
                         disabled={isStreaming}
                       >
                         <span className="src-ico" aria-hidden="true">
-                          {s.icon}
+                          {style.icon}
                         </span>
-                        {s.label}
+                        {s.displayName}
+                        {unavailable && (
+                          <span id={reasonId} className="sr-only">
+                            Unavailable: {reason}
+                          </span>
+                        )}
                       </button>
                     );
                   })}

@@ -288,3 +288,93 @@ describe("useResearch", () => {
     expect(result.current.sourceStatuses[1].status).toBe("waiting");
   });
 });
+
+describe("useResearch source pills settle when the stream ends", () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    globalThis.fetch = originalFetch;
+  });
+
+  async function run(events: Array<{ event: string; data: string }>) {
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(createSSEStream(events), {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      }),
+    );
+    const { result } = renderHook(() => useResearch());
+    await act(async () => {
+      result.current.startResearch("q", ["duckduckgo", "reddit"], "standard");
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    return result;
+  }
+
+  const complete = {
+    event: "complete",
+    data: JSON.stringify({ session_id: "s1", sources_used: 3, citations: [] }),
+  };
+
+  it("marks every source as cached when the answer comes from cache", async () => {
+    const result = await run([
+      {
+        event: "status",
+        data: JSON.stringify({ phase: "cached", session_id: "s1" }),
+      },
+      { event: "token", data: JSON.stringify({ content: "Cached answer" }) },
+      complete,
+    ]);
+    expect(result.current.phase).toBe("complete");
+    expect(result.current.sourceStatuses.map((s) => s.status)).toEqual([
+      "cached",
+      "cached",
+    ]);
+  });
+
+  it("marks sources that never reported as skipped on complete", async () => {
+    const result = await run([
+      { event: "status", data: JSON.stringify({ phase: "searching" }) },
+      {
+        event: "source_complete",
+        data: JSON.stringify({
+          source: "duckduckgo",
+          results_count: 4,
+          latency_ms: 90,
+        }),
+      },
+      complete,
+    ]);
+    const byName = Object.fromEntries(
+      result.current.sourceStatuses.map((s) => [s.name, s.status]),
+    );
+    expect(byName).toEqual({ duckduckgo: "done", reddit: "skipped" });
+  });
+
+  it("stops the spinners when the stream ends in an error", async () => {
+    const result = await run([
+      { event: "status", data: JSON.stringify({ phase: "searching" }) },
+      { event: "error", data: JSON.stringify({ message: "Research failed" }) },
+    ]);
+    expect(result.current.phase).toBe("error");
+    expect(
+      result.current.sourceStatuses.every((s) => s.status === "skipped"),
+    ).toBe(true);
+  });
+});
+
+describe("settlePendingSources", () => {
+  it("returns the same array when nothing is pending", async () => {
+    const { settlePendingSources } = await import("@/hooks/useResearch");
+    const statuses = [
+      { name: "a", displayName: "A", status: "done" as const, resultsCount: 1 },
+      { name: "b", displayName: "B", status: "error" as const, error: "x" },
+    ];
+    expect(settlePendingSources(statuses, "skipped")).toBe(statuses);
+  });
+});

@@ -15,6 +15,11 @@ export interface SourceConfig {
   bgClass: string;
   textClass: string;
   borderClass: string;
+  /** From `GET /sources`; undefined means "assume available" (mock mode). */
+  available?: boolean;
+  unavailableReason?: string | null;
+  description?: string;
+  kind?: "builtin" | "plugin";
 }
 
 export const SOURCES: SourceConfig[] = [

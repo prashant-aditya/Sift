@@ -2,22 +2,40 @@
 // @ts-nocheck
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, RefreshCw } from "lucide-react";
-import { Filter } from "lucide-react";
-import { useKnowledge } from "@/hooks/useKnowledge";
+import { AlertTriangle, Filter, Network, RefreshCw, SearchX } from "lucide-react";
+import { GRAPH_DRAWN_MARK, useKnowledge } from "@/hooks/useKnowledge";
 import { ENTITY_TYPE_COLORS } from "@/lib/constants";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/hooks/useSession";
 import { EntityDetail } from "@/components/knowledge/EntityDetail";
-import { GraphControls } from "@/components/knowledge/GraphControls";
+import { GraphControls, type GraphControlsValue } from "@/components/knowledge/GraphControls";
 import { GraphLegend } from "@/components/knowledge/GraphLegend";
+import { EmptyState } from "@/components/shared/EmptyState";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import Link from "next/link";
+import { ApiError } from "@/lib/api";
 import { ROUTES } from "@/lib/constants";
+import { shouldUseMock } from "@/lib/mock-sse";
 import type { Entity, GraphData } from "@/types/knowledge";
 
 import * as d3 from "d3";
+
+/** Marks the first drawn frame of a graph (for the <1 s render check). */
+function markGraphDrawn(el: HTMLElement | null) {
+  if (!el || el.dataset.graphReady === "true") return;
+  el.dataset.graphReady = "true";
+  if (
+    typeof performance !== "undefined" &&
+    performance.getEntriesByName(GRAPH_DRAWN_MARK).length === 0
+  ) {
+    performance.mark(GRAPH_DRAWN_MARK);
+  }
+}
+
+export function entityLabel(entity: Pick<Entity, "name" | "type">): string {
+  return `Entity ${entity.name}, ${entity.type}`;
+}
 
 type SimNode = Entity & {
   x?: number;
@@ -174,12 +192,19 @@ function KnowledgeGraphSvgRenderer({
 }) {
   const { ref: containerRef, rect } = useResizeObserver<HTMLDivElement>();
   const svgRef = useRef<SVGSVGElement | null>(null);
+  // Read when the layout is (re)built; hover itself restyles in place so the
+  // simulation is not restarted on every pointer move.
+  const hoveredIdRef = useRef(hoveredId);
+  useEffect(() => {
+    hoveredIdRef.current = hoveredId;
+  }, [hoveredId]);
 
   const { nodes, links } = useMemo(() => normalizeGraphData(graph), [graph]);
 
   useEffect(() => {
     let mounted = true;
     let simulation: import("d3").Simulation<SimNode, undefined> | null = null;
+    if (containerRef.current) delete containerRef.current.dataset.graphReady;
 
     async function run() {
       if (!svgRef.current) return;
@@ -198,8 +223,10 @@ function KnowledgeGraphSvgRenderer({
 
       svg
         .attr("viewBox", `0 0 ${rect.width} ${rect.height}`)
-        .attr("role", "img")
-        .attr("aria-label", "Knowledge graph visualization");
+        .attr(
+          "aria-label",
+          `Knowledge graph with ${nodes.length} entities and ${links.length} relationships`,
+        );
 
       const g = svg.append("g");
 
@@ -230,7 +257,7 @@ function KnowledgeGraphSvgRenderer({
         .data(links)
         .join("text")
         .attr("font-size", 10)
-        .attr("fill", "rgba(226, 232, 240, 0.72)")
+        .attr("class", "fill-muted-foreground")
         .attr("pointer-events", "none")
         .attr("text-anchor", "middle")
         .text((d: SimLink) => d.type);
@@ -245,12 +272,12 @@ function KnowledgeGraphSvgRenderer({
         .attr("r", (d: SimNode) => nodeRadius(d))
         .attr("fill", (d: SimNode) => nodeColor(d.type))
         .attr("fill-opacity", 0.95)
-        .attr("stroke", "rgba(15, 23, 42, 0.6)")
+        .attr("class", "stroke-background")
         .attr("stroke-width", 1)
         .attr("cursor", "pointer")
         .attr("tabindex", 0)
         .attr("role", "button")
-        .attr("aria-label", (d: SimNode) => `Entity ${d.name}`);
+        .attr("aria-label", (d: SimNode) => entityLabel(d));
 
       nodeLayer
         .append("title")
@@ -263,7 +290,7 @@ function KnowledgeGraphSvgRenderer({
         .data(nodes)
         .join("text")
         .attr("font-size", 11)
-        .attr("fill", "rgba(226, 232, 240, 0.86)")
+        .attr("class", "fill-foreground")
         .attr("pointer-events", "none")
         .attr("text-anchor", "middle")
         .text((d: SimNode) => d.name);
@@ -388,9 +415,11 @@ function KnowledgeGraphSvgRenderer({
         nodeLayer
           .attr("cx", (d: SimNode) => d.x ?? 0)
           .attr("cy", (d: SimNode) => d.y ?? 0);
+
+        markGraphDrawn(containerRef.current);
       });
 
-      updateHoverStyles(hoveredId);
+      updateHoverStyles(hoveredIdRef.current);
     }
 
     void run();
@@ -399,17 +428,19 @@ function KnowledgeGraphSvgRenderer({
       mounted = false;
       simulation?.stop();
     };
-  }, [nodes, links, rect.width, rect.height, onNodeClick, onNodeHover, hoveredId]);
+  }, [nodes, links, rect.width, rect.height, onNodeClick, onNodeHover, containerRef]);
 
   return (
     <div
       ref={containerRef}
+      data-testid="knowledge-graph"
+      data-renderer="svg"
       className={cn(
         "relative h-[70vh] min-h-[420px] w-full overflow-hidden rounded-xl border",
         "bg-gradient-to-b from-background to-muted/20",
       )}
     >
-      <svg ref={svgRef} className="h-full w-full" />
+      <svg ref={svgRef} className="h-full w-full" role="group" />
     </div>
   );
 }
@@ -434,10 +465,12 @@ function KnowledgeGraphCanvasRenderer({
   const draggingRef = useRef<{ id: string; offsetX: number; offsetY: number } | null>(null);
   const transformRef = useRef<{ x: number; y: number; k: number }>({ x: 0, y: 0, k: 1 });
   const needsRedrawRef = useRef(true);
+  const scheduleDrawRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     hoveredIdRef.current = hoveredId;
-    needsRedrawRef.current = true;
+    // Redraw even after the layout has settled and ticks have stopped.
+    scheduleDrawRef.current?.();
   }, [hoveredId]);
 
   useEffect(() => {
@@ -445,6 +478,8 @@ function KnowledgeGraphCanvasRenderer({
     let simulation: import("d3").Simulation<SimNode, undefined> | null = null;
     let rafId: number | null = null;
     const canvasEl = canvasRef.current;
+    const disposers: Array<() => void> = [];
+    if (containerRef.current) delete containerRef.current.dataset.graphReady;
 
     async function run() {
       if (!canvasEl) return;
@@ -557,18 +592,22 @@ function KnowledgeGraphCanvasRenderer({
         // Labels (only hovered node + neighbors for performance)
         if (hoverId) {
           context.font = "12px ui-sans-serif, system-ui, -apple-system";
+          const labelColor = containerRef.current
+            ? getComputedStyle(containerRef.current).color
+            : "rgb(100,116,139)";
           context.textAlign = "center";
           context.textBaseline = "top";
           for (const n of nodes) {
             if (n.id !== hoverId && !isNeighbor(hoverId, n.id)) continue;
             const x = n.x ?? 0;
             const y = (n.y ?? 0) + nodeRadius(n) + 10;
-            context.fillStyle = "rgba(226,232,240,0.9)";
+            context.fillStyle = labelColor;
             context.fillText(n.name, x, y);
           }
         }
 
         context.restore();
+        markGraphDrawn(containerRef.current);
 
         if (needsRedrawRef.current) {
           rafId = requestAnimationFrame(draw);
@@ -584,6 +623,10 @@ function KnowledgeGraphCanvasRenderer({
           });
         }
       }
+      scheduleDrawRef.current = scheduleDraw;
+      disposers.push(() => {
+        if (scheduleDrawRef.current === scheduleDraw) scheduleDrawRef.current = null;
+      });
 
       const collide = d3
         .forceCollide<SimNode>()
@@ -681,11 +724,18 @@ function KnowledgeGraphCanvasRenderer({
         if (picked) onNodeClick(picked);
       };
 
-      canvas.addEventListener("pointermove", handlePointerMove);
-      canvas.addEventListener("pointerdown", handlePointerDown);
-      canvas.addEventListener("pointerup", handlePointerUp);
-      canvas.addEventListener("pointercancel", handlePointerUp);
-      canvas.addEventListener("click", handleClick);
+      const listeners: Array<[string, EventListener]> = [
+        ["pointermove", handlePointerMove as EventListener],
+        ["pointerdown", handlePointerDown as EventListener],
+        ["pointerup", handlePointerUp as EventListener],
+        ["pointercancel", handlePointerUp as EventListener],
+        ["click", handleClick as EventListener],
+      ];
+      for (const [name, fn] of listeners) canvas.addEventListener(name, fn);
+      disposers.push(() => {
+        for (const [name, fn] of listeners) canvas.removeEventListener(name, fn);
+        d3.select(canvas).on(".zoom", null);
+      });
 
       scheduleDraw();
     }
@@ -696,15 +746,18 @@ function KnowledgeGraphCanvasRenderer({
       mounted = false;
       simulation?.stop();
       if (rafId != null) cancelAnimationFrame(rafId);
-      if (canvasEl) canvasEl.replaceWith(canvasEl.cloneNode(false));
+      // Detach listeners in place: React keeps managing this same element.
+      for (const dispose of disposers) dispose();
     };
-  }, [nodes, links, rect.width, rect.height, onNodeClick, onNodeHover]);
+  }, [nodes, links, rect.width, rect.height, onNodeClick, onNodeHover, containerRef]);
 
   return (
     <div
       ref={containerRef}
+      data-testid="knowledge-graph"
+      data-renderer="canvas"
       className={cn(
-        "relative h-[70vh] min-h-[420px] w-full overflow-hidden rounded-xl border",
+        "relative h-[70vh] min-h-[420px] w-full overflow-hidden rounded-xl border text-foreground",
         "bg-gradient-to-b from-background to-muted/20",
       )}
     >
@@ -712,7 +765,7 @@ function KnowledgeGraphCanvasRenderer({
         ref={canvasRef}
         className="h-full w-full"
         role="img"
-        aria-label="Knowledge graph visualization"
+        aria-label={`Knowledge graph with ${nodes.length} entities and ${links.length} relationships`}
       />
     </div>
   );
@@ -722,8 +775,21 @@ export interface KnowledgeGraphProps {
   sessionId?: string;
 }
 
+function loadErrorMessage(error: unknown): { title: string; description: string } {
+  if (error instanceof ApiError && error.status === 401) {
+    return {
+      title: "Sign in to see your knowledge graph",
+      description: "Your graph is built from the research you run while signed in.",
+    };
+  }
+  return {
+    title: "Couldn’t load the knowledge graph",
+    description: "The server didn’t respond. Check your connection and try again.",
+  };
+}
+
 export function KnowledgeGraph({ sessionId }: KnowledgeGraphProps) {
-  const [view, setView] = useState<GraphView>("full");
+  const [view, setView] = useState<GraphView>(sessionId ? "session" : "full");
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
   const [selectedEntity, setSelectedEntity] = useState<Entity | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
@@ -735,9 +801,8 @@ export function KnowledgeGraph({ sessionId }: KnowledgeGraphProps) {
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
     sessionId ?? null,
   );
-  const [selectedTypesOverride, setSelectedTypesOverride] = useState<Set<string> | null>(
-    null,
-  );
+  // Types the user unchecked; types that appear later stay visible.
+  const [hiddenTypes, setHiddenTypes] = useState<Set<string>>(() => new Set());
   const [minMentions, setMinMentions] = useState(0);
 
   const effectiveSessionId =
@@ -758,27 +823,25 @@ export function KnowledgeGraph({ sessionId }: KnowledgeGraphProps) {
     return m;
   }, [graphData]);
 
-  const selectedTypes = useMemo(() => {
-    if (selectedTypesOverride) return selectedTypesOverride;
-    return new Set((graphData?.nodes ?? []).map((n) => n.type));
-  }, [selectedTypesOverride, graphData]);
+  const selectedTypes = useMemo(
+    () => new Set(typeCounts.map((t) => t.type).filter((t) => !hiddenTypes.has(t))),
+    [typeCounts, hiddenTypes],
+  );
 
   const filteredGraph = useMemo(() => {
     if (!graphData) return null;
     const base = filterGraphForView(graphData, view, selectedEntityId);
 
-    const keepNodes = base.nodes.filter((n) => {
-      if (selectedTypes.size > 0 && !selectedTypes.has(n.type)) return false;
-      if (n.mention_count < minMentions) return false;
-      return true;
-    });
+    const keepNodes = base.nodes.filter(
+      (n) => !hiddenTypes.has(n.type) && n.mention_count >= minMentions,
+    );
     const keep = new Set(keepNodes.map((n) => n.id));
     const keepEdges = base.edges.filter(
       (e) => keep.has(e.source_id) && keep.has(e.target_id),
     );
 
     return { nodes: keepNodes, edges: keepEdges };
-  }, [graphData, view, selectedEntityId, selectedTypes, minMentions]);
+  }, [graphData, view, selectedEntityId, hiddenTypes, minMentions]);
 
   const handleNodeClick = useCallback((entity: Entity) => {
     setSelectedEntityId(entity.id);
@@ -791,106 +854,126 @@ export function KnowledgeGraph({ sessionId }: KnowledgeGraphProps) {
   }, []);
 
   const handleSelectRelatedEntity = useCallback(
-    (entityId: string) => {
-      if (!graphData) return;
-      const next = graphData.nodes.find((n) => n.id === entityId) ?? null;
-      setSelectedEntityId(entityId);
-      setSelectedEntity(next);
+    (entity: Entity) => {
+      setSelectedEntityId(entity.id);
+      setSelectedEntity(entity);
       setDetailOpen(true);
-      setView("neighborhood");
+      const onScreen = graphData?.nodes.some((n) => n.id === entity.id) ?? false;
+      if (onScreen) {
+        setView("neighborhood");
+      } else {
+        // A neighbour outside this session's graph: switch to the full graph.
+        setSelectedSessionId(sessionId ?? null);
+        setView("full");
+      }
     },
-    [graphData],
+    [graphData, sessionId],
+  );
+
+  const showAllSessions = useCallback(() => {
+    setSelectedSessionId(null);
+    setView("full");
+  }, []);
+
+  const handleControlsChange = useCallback(
+    (next: GraphControlsValue) => {
+      if (next.selectedSessionId !== selectedSessionId) {
+        setSelectedSessionId(next.selectedSessionId);
+        setView(next.selectedSessionId ? "session" : "full");
+      }
+      setHiddenTypes(
+        new Set(typeCounts.map((t) => t.type).filter((t) => !next.selectedTypes.has(t))),
+      );
+      setMinMentions(next.minMentions);
+    },
+    [selectedSessionId, typeCounts],
   );
 
   if (isLoading && !graphData) {
     return (
-      <div className="rounded-xl border bg-card p-6">
+      <div className="rounded-xl border bg-card p-6" role="status">
         <p className="text-sm text-muted-foreground">Loading knowledge graph…</p>
       </div>
     );
   }
 
-  if (graphData && graphData.nodes.length === 0) {
+  if (!graphData) {
+    const message = loadErrorMessage(error);
     return (
-      <div className="rounded-xl border bg-card p-10">
-        <div className="mx-auto max-w-md space-y-3 text-center">
-          <div className="text-sm font-medium">Start researching to build your knowledge graph</div>
-          <p className="text-sm text-muted-foreground">
-            Once you run a few sessions, entities and relationships will appear here for exploration.
-          </p>
-          <div className="pt-2">
-            <Link
-              href={ROUTES.home}
-              className={cn(buttonVariants({ variant: "secondary" }))}
-            >
-              Go to research
-            </Link>
-          </div>
-        </div>
-      </div>
+      <EmptyState
+        icon={AlertTriangle}
+        title={message.title}
+        description={message.description}
+        action={
+          <Button variant="secondary" size="sm" onClick={() => void refetch()}>
+            <RefreshCw className="size-4" />
+            Retry
+          </Button>
+        }
+      />
     );
   }
 
-  if (!graphData) {
+  if (graphData.nodes.length === 0 && view === "full") {
     return (
-      <div className="rounded-xl border bg-card p-6">
-        <div className="flex items-start gap-3">
-          <AlertTriangle className="mt-0.5 size-4 text-destructive" />
-          <div className="space-y-2">
-            <p className="text-sm font-medium">Couldn’t load the knowledge graph.</p>
-            <p className="text-sm text-muted-foreground">
-              {error ? "An error occurred while fetching graph data." : "No data returned."}
-            </p>
-            <Button variant="secondary" size="sm" onClick={() => void refetch()}>
-              <RefreshCw className="size-4" />
-              Retry
-            </Button>
-          </div>
-        </div>
-      </div>
+      <EmptyState
+        icon={Network}
+        title="Start researching to build your knowledge graph"
+        description="Once you run a few sessions while signed in, the technologies, concepts and relationships they mention will appear here."
+        action={
+          <Link href={ROUTES.home} className={cn(buttonVariants({ variant: "secondary" }))}>
+            Go to research
+          </Link>
+        }
+      />
     );
   }
+
+  const shownGraph = filteredGraph ?? graphData;
+  const controlsValue: GraphControlsValue = {
+    selectedSessionId: view === "session" ? selectedSessionId ?? sessionId ?? null : null,
+    selectedTypes,
+    minMentions,
+  };
 
   return (
     <div className="space-y-3">
-      {Boolean(error) && (
-        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
-          Showing mock graph data (API unavailable).
-        </div>
+      {shouldUseMock() && (
+        <p className="text-xs text-muted-foreground">
+          Demo data: mock mode is on, so this graph is generated, not loaded from your research.
+        </p>
       )}
 
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[320px,1fr] lg:items-start">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[320px_1fr] lg:items-start">
         <div className="hidden space-y-3 lg:block">
           <GraphControls
             sessions={sessions}
             types={typeCounts}
             maxMentions={maxMentions}
-            value={{
-              selectedSessionId,
-              selectedTypes,
-              minMentions,
-            }}
-            onChange={(next) => {
-              setSelectedSessionId(next.selectedSessionId);
-              setSelectedTypesOverride(next.selectedTypes);
-              setMinMentions(next.minMentions);
-            }}
+            value={controlsValue}
+            onChange={handleControlsChange}
           />
         </div>
 
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex w-full flex-wrap gap-2 rounded-lg border bg-card p-1 sm:w-auto">
+            <div
+              className="inline-flex w-full flex-wrap gap-2 rounded-lg border bg-card p-1 sm:w-auto"
+              role="group"
+              aria-label="Graph view"
+            >
               <Button
                 variant={view === "full" ? "secondary" : "ghost"}
                 size="sm"
-                onClick={() => setView("full")}
+                aria-pressed={view === "full"}
+                onClick={showAllSessions}
               >
                 Full
               </Button>
               <Button
                 variant={view === "session" ? "secondary" : "ghost"}
                 size="sm"
+                aria-pressed={view === "session"}
                 onClick={() => setView("session")}
                 disabled={(selectedSessionId ?? sessionId) == null}
                 title={
@@ -904,6 +987,7 @@ export function KnowledgeGraph({ sessionId }: KnowledgeGraphProps) {
               <Button
                 variant={view === "neighborhood" ? "secondary" : "ghost"}
                 size="sm"
+                aria-pressed={view === "neighborhood"}
                 onClick={() => setView("neighborhood")}
                 disabled={!selectedEntityId}
                 title={!selectedEntityId ? "Select an entity first" : undefined}
@@ -930,16 +1014,8 @@ export function KnowledgeGraph({ sessionId }: KnowledgeGraphProps) {
                       sessions={sessions}
                       types={typeCounts}
                       maxMentions={maxMentions}
-                      value={{
-                        selectedSessionId,
-                        selectedTypes,
-                        minMentions,
-                      }}
-                      onChange={(next) => {
-                        setSelectedSessionId(next.selectedSessionId);
-                        setSelectedTypesOverride(next.selectedTypes);
-                        setMinMentions(next.minMentions);
-                      }}
+                      value={controlsValue}
+                      onChange={handleControlsChange}
                     />
                   </div>
                 </SheetContent>
@@ -951,27 +1027,60 @@ export function KnowledgeGraph({ sessionId }: KnowledgeGraphProps) {
             Tip: scroll to zoom • drag background to pan • drag nodes to reposition
           </div>
 
-          {filteredGraph && filteredGraph.nodes.length > 100 ? (
+          {shownGraph.nodes.length === 0 ? (
+            <EmptyState
+              icon={SearchX}
+              title={
+                graphData.nodes.length === 0
+                  ? "No entities from this session yet"
+                  : "No entities match these filters"
+              }
+              description={
+                graphData.nodes.length === 0
+                  ? "Entities appear a few seconds after a signed-in research answer finishes."
+                  : "Lower the minimum mentions or turn more entity types back on."
+              }
+              action={
+                graphData.nodes.length === 0 ? (
+                  <Button variant="secondary" size="sm" onClick={showAllSessions}>
+                    Show all sessions
+                  </Button>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setHiddenTypes(new Set());
+                      setMinMentions(0);
+                    }}
+                  >
+                    Reset filters
+                  </Button>
+                )
+              }
+              className="min-h-[420px]"
+            />
+          ) : shownGraph.nodes.length > 100 ? (
             <KnowledgeGraphCanvasRenderer
-              graph={filteredGraph}
+              graph={shownGraph}
               onNodeClick={handleNodeClick}
               onNodeHover={handleNodeHover}
               hoveredId={hoveredId}
             />
           ) : (
             <KnowledgeGraphSvgRenderer
-              graph={filteredGraph ?? graphData}
+              graph={shownGraph}
               onNodeClick={handleNodeClick}
               onNodeHover={handleNodeHover}
               hoveredId={hoveredId}
             />
           )}
 
-          <GraphLegend types={(filteredGraph ?? graphData).nodes.map((n) => n.type)} />
+          <GraphLegend types={shownGraph.nodes.map((n) => n.type)} />
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>
-              {(filteredGraph ?? graphData).nodes.length} nodes • {(filteredGraph ?? graphData).edges.length} edges
+            <span data-testid="graph-counts">
+              {shownGraph.nodes.length} nodes • {shownGraph.edges.length} edges
             </span>
             <Button variant="ghost" size="sm" onClick={() => void refetch()}>
               <RefreshCw className="size-4" />
@@ -985,10 +1094,9 @@ export function KnowledgeGraph({ sessionId }: KnowledgeGraphProps) {
         entity={selectedEntity}
         open={detailOpen}
         onOpenChange={setDetailOpen}
-        graph={filteredGraph ?? graphData}
+        graph={graphData}
         onSelectRelatedEntity={handleSelectRelatedEntity}
       />
     </div>
   );
 }
-

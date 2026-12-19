@@ -10,9 +10,16 @@ export function isSupabaseConfigured(): boolean {
   return supabaseUrl.length > 0 && supabaseAnonKey.length > 0;
 }
 
+let browserClient: SupabaseClient | null = null;
+
+/** The browser client: one instance per page, so there is one auth lock owner. */
 export function createClient(): SupabaseClient | null {
   if (!isSupabaseConfigured()) return null;
-  return createBrowserClient(supabaseUrl, supabaseAnonKey);
+  if (typeof window === "undefined") {
+    return createBrowserClient(supabaseUrl, supabaseAnonKey);
+  }
+  browserClient ??= createBrowserClient(supabaseUrl, supabaseAnonKey);
+  return browserClient;
 }
 
 export function createServerSupabaseClient(
