@@ -1040,6 +1040,34 @@ class TestPipelineFailures:
         assert "complete" not in [e["event"] for e in events]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("exc_name", ["llm", "httpx"])
+    async def test_a_model_timeout_ends_with_a_clear_message(
+        self, orchestrator, exc_name
+    ):
+        import httpx
+
+        from app.core.llm_timeouts import TIMEOUT_MESSAGE, LLMTimeoutError
+
+        exc = (
+            LLMTimeoutError("stalled")
+            if exc_name == "llm"
+            else httpx.ReadTimeout("timed out")
+        )
+
+        async def stalled(query, chunks, **kwargs):
+            raise exc
+            yield  # pragma: no cover - makes this an async generator
+
+        orchestrator._synthesizer.synthesize = stalled
+
+        events = await _collect_events(orchestrator.research("q"))
+
+        assert events[-1]["event"] == "error"
+        assert events[-1]["data"]["message"] == TIMEOUT_MESSAGE
+        assert events[-1]["data"]["session_id"]
+        assert "complete" not in [e["event"] for e in events]
+
+    @pytest.mark.asyncio
     async def test_followup_failure_ends_with_error_event(self, orchestrator):
         orchestrator._query_analyzer.decompose = AsyncMock(
             side_effect=RuntimeError("boom")

@@ -19,8 +19,11 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 from uuid import UUID
 
+import httpx
+
 from app.cache.redis_cache import ResearchCache
 from app.config import get_settings
+from app.core.llm_timeouts import TIMEOUT_MESSAGE
 from app.core.prompts import NO_SOURCES_RESPONSE
 from app.core.query_analyzer import QueryAnalyzer
 from app.core.synthesizer import Synthesizer
@@ -74,6 +77,13 @@ async def _guarded(
             yield ev
     except asyncio.CancelledError:
         raise
+    except (TimeoutError, httpx.TimeoutException) as exc:
+        logger.error(
+            "Research pipeline timed out session=%s: %s", session_id, exc, exc_info=True
+        )
+        yield _sse_event(
+            "error", {"message": TIMEOUT_MESSAGE, "session_id": session_id}
+        )
     except Exception:
         logger.exception("Research pipeline failed session=%s", session_id)
         yield _sse_event("error", {"message": FAILED_MESSAGE, "session_id": session_id})

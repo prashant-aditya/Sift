@@ -180,3 +180,65 @@ class TestQueryAnalyzerDecompose:
         assert call_kwargs["contents"] == "test query"
         assert call_kwargs["config"].temperature == 0.1
         assert call_kwargs["config"].system_instruction is not None
+
+
+class TestDecomposeFailureFallback:
+    """A slow or failing model must not end the search."""
+
+    @pytest.mark.asyncio
+    async def test_gemini_error_searches_the_question_as_asked(self):
+        with patch.dict("os.environ", {"GOOGLE_API_KEY": "test-key"}):
+            analyzer = QueryAnalyzer(api_key="test-key")
+        analyzer._client.aio.models.generate_content = AsyncMock(
+            side_effect=RuntimeError("quota exceeded")
+        )
+
+        assert await analyzer.decompose("my question") == ["my question"]
+
+    @pytest.mark.asyncio
+    async def test_nvidia_timeout_searches_the_question_as_asked(self, monkeypatch):
+        import httpx
+
+        monkeypatch.setenv("LLM_PROVIDER", "nvidia")
+        monkeypatch.setenv("NVIDIA_API_KEY", "nv-key")
+        analyzer = QueryAnalyzer()
+        analyzer._decompose_via_nvidia = AsyncMock(  # type: ignore[method-assign]
+            side_effect=httpx.ReadTimeout("timed out")
+        )
+
+        assert await analyzer.decompose("  my question  ") == ["my question"]
+        analyzer._decompose_via_nvidia.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_nvidia_http_error_searches_the_question_as_asked(self, monkeypatch):
+        import httpx
+
+        monkeypatch.setenv("LLM_PROVIDER", "nvidia")
+        monkeypatch.setenv("NVIDIA_API_KEY", "nv-key")
+        analyzer = QueryAnalyzer()
+        request = httpx.Request("POST", "https://example.test")
+        analyzer._decompose_via_nvidia = AsyncMock(  # type: ignore[method-assign]
+            side_effect=httpx.HTTPStatusError(
+                "429", request=request, response=httpx.Response(429, request=request)
+            )
+        )
+
+        assert await analyzer.decompose("my question") == ["my question"]
+
+
+class TestDecomposeTimeout:
+    @pytest.mark.asyncio
+    async def test_a_slow_model_falls_back_to_the_question_as_asked(self, monkeypatch):
+        import asyncio
+
+        monkeypatch.setenv("LLM_DECOMPOSE_TIMEOUT_S", "0.05")
+        with patch.dict("os.environ", {"GOOGLE_API_KEY": "test-key"}):
+            analyzer = QueryAnalyzer(api_key="test-key")
+
+        async def slow(_query: str) -> str:
+            await asyncio.sleep(10)
+            return '["never"]'
+
+        analyzer._ask_llm = slow  # type: ignore[method-assign]
+
+        assert await analyzer.decompose("my question") == ["my question"]

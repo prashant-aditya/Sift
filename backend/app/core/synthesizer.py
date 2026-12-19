@@ -18,6 +18,7 @@ from google import genai
 from google.genai import types
 
 from app.config import get_settings
+from app.core.llm_timeouts import with_idle_timeout, within
 from app.core.prompts import (
     NO_SOURCES_RESPONSE,
     SYNTHESIS_SOURCE_HEADER_TEMPLATE,
@@ -115,17 +116,27 @@ class Synthesizer:
                 temperature=temperature,
                 max_tokens=max_tokens,
             ):
-                stream = await self._client.aio.models.generate_content_stream(  # type: ignore[union-attr]
-                    model=self._model,
-                    contents=user_message,
-                    config=types.GenerateContentConfig(
-                        system_instruction=SYNTHESIS_SYSTEM_PROMPT,
-                        temperature=temperature,
-                        max_output_tokens=max_tokens,
+                settings = get_settings()
+                stream = await within(
+                    self._client.aio.models.generate_content_stream(  # type: ignore[union-attr]
+                        model=self._model,
+                        contents=user_message,
+                        config=types.GenerateContentConfig(
+                            system_instruction=SYNTHESIS_SYSTEM_PROMPT,
+                            temperature=temperature,
+                            max_output_tokens=max_tokens,
+                        ),
                     ),
+                    seconds=settings.llm_first_token_timeout_s,
+                    what="Starting the answer",
                 )
 
-                async for chunk in stream:
+                async for chunk in with_idle_timeout(
+                    stream,
+                    first_s=settings.llm_first_token_timeout_s,
+                    idle_s=settings.llm_stream_idle_timeout_s,
+                    what="The answer",
+                ):
                     if chunk.text:
                         yield chunk.text
 
@@ -160,7 +171,16 @@ class Synthesizer:
             text: list[str] = []
             usage: dict | None = None
             finish_reason: str | None = None
-            async with httpx.AsyncClient(timeout=None) as client:
+            settings = get_settings()
+            # The read timeout covers waiting for the first token and every
+            # gap after it.
+            timeout = httpx.Timeout(
+                connect=15.0,
+                read=settings.llm_first_token_timeout_s,
+                write=30.0,
+                pool=15.0,
+            )
+            async with httpx.AsyncClient(timeout=timeout) as client:
                 async with client.stream(
                     "POST", url, json=payload, headers=headers
                 ) as resp:

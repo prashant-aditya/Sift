@@ -14,6 +14,9 @@ class Settings(BaseSettings):
 
     # Supabase Auth (JWT verification)
     supabase_jwt_secret: str = ""
+    # Project URL, e.g. https://<ref>.supabase.co. Lets the API verify tokens
+    # signed with the project's public keys (ES256/RS256).
+    supabase_url: str = ""
 
     # LLM provider selection: "google" (Gemini) or "nvidia" (OpenAI-compatible endpoint).
     llm_provider: str = "google"
@@ -55,6 +58,13 @@ class Settings(BaseSettings):
     # Extract entities/relationships into the knowledge graph after each
     # signed-in research turn.
     knowledge_extraction_enabled: bool = True
+
+    # Time limits for the language model (seconds). A slower model that needs
+    # longer can raise these; the research stream errors instead of hanging.
+    llm_decompose_timeout_s: float = 30.0
+    llm_first_token_timeout_s: float = 60.0
+    llm_stream_idle_timeout_s: float = 30.0
+    llm_request_timeout_s: float = 90.0
     # Deep-mode agents: the ReAct iteration budget, and how long the
     # coordinator waits for each specialist agent.
     agent_max_iterations: int = 8

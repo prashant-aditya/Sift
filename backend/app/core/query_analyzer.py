@@ -17,6 +17,7 @@ from google import genai
 from google.genai import types
 
 from app.config import get_settings
+from app.core.llm_timeouts import within
 from app.core.prompts import DECOMPOSITION_SYSTEM_PROMPT
 from app.observability import annotate, llm_call, traced
 
@@ -69,6 +70,30 @@ class QueryAnalyzer:
         if not query:
             return []
 
+        try:
+            raw = await within(
+                self._ask_llm(query),
+                seconds=get_settings().llm_decompose_timeout_s,
+                what="Query decomposition",
+            )
+        except Exception as exc:  # noqa: BLE001 - any LLM failure is recoverable here
+            # A slow or failing model shouldn't end the search: the question
+            # as asked is still a good query for every source.
+            logger.warning(
+                "Query decomposition failed (%s: %s); searching the question as asked",
+                type(exc).__name__,
+                exc,
+            )
+            annotate(decompose_fallback=True)
+            return [query]
+        logger.debug("QueryAnalyzer raw response: %s", raw)
+
+        sub_queries = self._parse_response(raw, original_query=query)
+        annotate(sub_queries=len(sub_queries[:MAX_SUB_QUERIES]))
+        return sub_queries[:MAX_SUB_QUERIES]
+
+    async def _ask_llm(self, query: str) -> str:
+        """Raw decomposition reply from the configured provider."""
         if self._provider == "nvidia":
             raw = await self._decompose_via_nvidia(query)
         else:
@@ -89,11 +114,7 @@ class QueryAnalyzer:
                     ),
                 )
             raw = (response.text or "").strip()
-        logger.debug("QueryAnalyzer raw response: %s", raw)
-
-        sub_queries = self._parse_response(raw, original_query=query)
-        annotate(sub_queries=len(sub_queries[:MAX_SUB_QUERIES]))
-        return sub_queries[:MAX_SUB_QUERIES]
+        return raw
 
     async def _decompose_via_nvidia(self, query: str) -> str:
         url = f"{self._nvidia_base_url}/v1/chat/completions"

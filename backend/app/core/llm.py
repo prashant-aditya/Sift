@@ -17,6 +17,7 @@ from google import genai
 from google.genai import types
 
 from app.config import get_settings
+from app.core.llm_timeouts import within
 from app.observability import llm_call
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL | re.IGNORECASE)
@@ -161,10 +162,14 @@ class LLMClient:
             temperature=temperature,
             max_tokens=max_tokens,
         ):
-            response = await self._client.aio.models.generate_content(
-                model=self._model,
-                contents=prompt,
-                config=config,
+            response = await within(
+                self._client.aio.models.generate_content(
+                    model=self._model,
+                    contents=prompt,
+                    config=config,
+                ),
+                seconds=get_settings().llm_request_timeout_s,
+                what=f"The {role} call",
             )
         return (response.text or "").strip()
 
