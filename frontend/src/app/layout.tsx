@@ -7,14 +7,16 @@ import { AppShell } from "@/components/layout/AppShell";
 import "./globals.css";
 import "./sift-v2.css";
 
-const syne = Syne({ variable: "--font-sans", subsets: ["latin"] });
+// The app's only fonts, loaded once. globals.css maps Tailwind's font-sans,
+// font-serif and font-mono to these variables; no page sets its own family.
+const syne = Syne({ variable: "--font-syne", subsets: ["latin"] });
 const syneMono = Syne_Mono({
-  variable: "--font-sift-mono",
+  variable: "--font-syne-mono",
   subsets: ["latin"],
   weight: "400",
 });
 const cormorant = Cormorant_Garamond({
-  variable: "--font-sift-serif",
+  variable: "--font-cormorant",
   subsets: ["latin"],
   weight: ["300", "400", "600"],
   style: ["normal", "italic"],
@@ -32,10 +34,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body
-        className={`${syne.variable} ${syneMono.variable} ${cormorant.variable} antialiased`}
-      >
+    <html
+      lang="en"
+      suppressHydrationWarning
+      className={`${syne.variable} ${syneMono.variable} ${cormorant.variable}`}
+    >
+      <body className="antialiased">
         <ThemeProvider
           attribute="class"
           defaultTheme="system"

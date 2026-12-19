@@ -31,7 +31,7 @@
 .sift-v2 {
   background: var(--bg);
   color: var(--text);
-  font-family: var(--font-sans), system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  font-family: var(--font-syne), system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
   min-height: 100vh;
   overflow-x: hidden;
   cursor: none;
@@ -113,7 +113,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  font-family: var(--font-sift-serif), serif;
+  font-family: var(--font-cormorant), serif;
   font-size: 1.5rem;
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -124,7 +124,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-family: var(--font-sans), sans-serif;
+  font-family: var(--font-syne), sans-serif;
   font-size: 9px;
   font-weight: 600;
   letter-spacing: 0.1em;
@@ -173,7 +173,7 @@
   gap: 10px;
 }
 .sift-v2 .nav-btn {
-  font-family: var(--font-sans), sans-serif;
+  font-family: var(--font-syne), sans-serif;
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -237,7 +237,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-family: var(--font-sift-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-syne-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 10.5px;
   letter-spacing: 0.06em;
   color: var(--text3);
@@ -316,7 +316,7 @@
   background: linear-gradient(135deg, var(--indigo), var(--rose));
 }
 .sift-v2 .hero-title {
-  font-family: var(--font-sift-serif), serif;
+  font-family: var(--font-cormorant), serif;
   font-size: clamp(5.5rem, 14vw, 11rem);
   font-weight: 300;
   line-height: 0.88;
@@ -377,7 +377,7 @@
   border-radius: 0 11px 11px 0;
 }
 .sift-v2 .stat-num {
-  font-family: var(--font-sift-serif), serif;
+  font-family: var(--font-cormorant), serif;
   font-size: 1.3rem;
   font-weight: 600;
   color: var(--text);
@@ -470,7 +470,7 @@
   border: none;
   outline: none;
   resize: none;
-  font-family: var(--font-sans), sans-serif;
+  font-family: var(--font-syne), sans-serif;
   font-size: 15.5px;
   font-weight: 400;
   color: var(--text);
@@ -599,7 +599,7 @@
   overflow: hidden;
 }
 .sift-v2 .depth-opt {
-  font-family: var(--font-sans), sans-serif;
+  font-family: var(--font-syne), sans-serif;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -624,7 +624,7 @@
   align-items: center;
 }
 .sift-v2 .char-count {
-  font-family: var(--font-sift-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-syne-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 10.5px;
   color: var(--text3);
   transition: color 0.2s;
@@ -636,7 +636,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-family: var(--font-sans), sans-serif;
+  font-family: var(--font-syne), sans-serif;
   font-size: 12.5px;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -710,7 +710,7 @@
   transition: all 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
   text-align: left;
   overflow: hidden;
-  font-family: var(--font-sans), sans-serif;
+  font-family: var(--font-syne), sans-serif;
 }
 .sift-v2 .sugg-card::after {
   content: "";
