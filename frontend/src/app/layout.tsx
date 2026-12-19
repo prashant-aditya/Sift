@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Syne, Syne_Mono, Cormorant_Garamond } from "next/font/google";
 import { ThemeProvider } from "@/components/providers/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { Toaster } from "@/components/ui/sonner";
 import { AppShell } from "@/components/layout/AppShell";
 import "./globals.css";
 import "./sift-v2.css";
@@ -44,6 +45,7 @@ export default function RootLayout({
           <TooltipProvider delay={300}>
             <AppShell>{children}</AppShell>
           </TooltipProvider>
+          <Toaster position="bottom-right" closeButton />
         </ThemeProvider>
       </body>
     </html>

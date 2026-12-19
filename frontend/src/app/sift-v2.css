@@ -547,6 +547,20 @@
   border-color: rgba(148, 163, 184, 0.22);
   color: #94a3b8;
 }
+.sift-v2 .src-plugin {
+  background: rgba(167, 139, 250, 0.12);
+  border-color: rgba(167, 139, 250, 0.25);
+  color: #a78bfa;
+}
+/* The server cannot search this source (e.g. missing API key). */
+.sift-v2 .src.unavailable,
+.sift-v2 .src.unavailable:hover {
+  opacity: 0.35;
+  filter: grayscale(1);
+  border-style: dashed;
+  cursor: not-allowed;
+  text-decoration: line-through;
+}
 .sift-v2 .src.off {
   opacity: 0.28;
   filter: grayscale(0.6);

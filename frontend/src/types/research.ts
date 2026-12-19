@@ -5,8 +5,12 @@ export type ResearchDepth = (typeof RESEARCH_DEPTHS)[number];
 export type ResearchPhase =
   | "idle"
   | "decomposing"
+  | "decomposed"
   | "searching"
   | "processing"
+  | "storing"
+  | "retrieving"
+  | "cached"
   | "synthesizing"
   | "complete"
   | "error";
@@ -29,7 +33,11 @@ export type SourceSearchStatus =
   | "waiting"
   | "searching"
   | "done"
-  | "error";
+  | "error"
+  /** The answer was reused from an earlier search, so nothing was searched. */
+  | "cached"
+  /** The stream ended before this source reported back. */
+  | "skipped";
 
 export interface SourceStatus {
   name: string;
@@ -46,8 +54,8 @@ export interface SSEEvent {
 }
 
 export interface StatusEventData {
-  phase: "decomposing" | "searching" | "processing" | "synthesizing";
-  message: string;
+  phase: Exclude<ResearchPhase, "idle" | "complete" | "error">;
+  message?: string;
   sources_active?: number;
 }
 

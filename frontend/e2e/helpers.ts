@@ -21,6 +21,12 @@ export async function waitForAnswer(page: Page, text: string) {
   ).toContainText(text, { timeout: 30_000 });
 }
 
+/** Waits until a research run has finished streaming (the form is usable again). */
+export async function waitForResearchDone(page: Page, timeout = 150_000) {
+  await expect(page.getByRole("button", { name: "Research", exact: true })).toBeEnabled({ timeout });
+  await expect(page.getByRole("region", { name: "Research results" })).toBeVisible();
+}
+
 export const API_URL = process.env.E2E_API_URL ?? "http://localhost:8000";
 
 /**

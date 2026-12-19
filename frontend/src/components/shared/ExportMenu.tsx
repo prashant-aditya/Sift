@@ -5,12 +5,14 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { apiFetchBlob } from "@/lib/api";
+import { toast } from "sonner";
+import { apiErrorMessage, apiFetchBlob } from "@/lib/api";
 
 type ExportFormat = "markdown" | "json";
 
@@ -44,7 +46,7 @@ export function ExportMenu({
   sessionId: string;
   sessionTitle: string;
 }) {
-  async function exportSession(format: ExportFormat) {
+  async function exportSession(format: ExportFormat): Promise<string> {
     const blob = await apiFetchBlob(
       `/api/v1/sessions/${encodeURIComponent(sessionId)}/export?format=${encodeURIComponent(
         format,
@@ -55,14 +57,26 @@ export function ExportMenu({
     const base = toSafeFilename(sessionTitle || `session-${sessionId}`);
     const filename = format === "markdown" ? `${base}.md` : `${base}.json`;
     await downloadBlob(blob, filename);
+    return filename;
   }
 
-  async function exportObsidian() {
+  async function exportObsidian(): Promise<string> {
     const blob = await apiFetchBlob(
       `/api/v1/knowledge/export?format=${encodeURIComponent("obsidian")}`,
       { method: "GET" },
     );
-    await downloadBlob(blob, "sift-obsidian-vault.zip");
+    const filename = "sift-obsidian-vault.zip";
+    await downloadBlob(blob, filename);
+    return filename;
+  }
+
+  function run(label: string, task: () => Promise<string>) {
+    toast.promise(task(), {
+      loading: `Preparing ${label}…`,
+      success: (filename) => `Downloaded ${filename}`,
+      error: (error: unknown) =>
+        `${label} failed: ${apiErrorMessage(error, "Export failed.")}`,
+    });
   }
 
   return (
@@ -82,33 +96,32 @@ export function ExportMenu({
       </DropdownMenuTrigger>
 
       <DropdownMenuContent align="end" side="bottom" sideOffset={8}>
-        <DropdownMenuLabel>Export</DropdownMenuLabel>
+        {/* Base UI requires group labels to sit inside a group. */}
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>This session</DropdownMenuLabel>
+          <DropdownMenuItem
+            onClick={() => run("Markdown export", () => exportSession("markdown"))}
+          >
+            <FileText className="size-4" />
+            Export as Markdown
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onClick={() => run("JSON export", () => exportSession("json"))}
+          >
+            <FileJson className="size-4" />
+            Export as JSON
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuItem
-          onClick={() => {
-            void exportSession("markdown").catch(() => {});
-          }}
-        >
-          <FileText className="size-4" />
-          Export as Markdown
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          onClick={() => {
-            void exportSession("json").catch(() => {});
-          }}
-        >
-          <FileJson className="size-4" />
-          Export as JSON
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          onClick={() => {
-            void exportObsidian().catch(() => {});
-          }}
-        >
-          <Vault className="size-4" />
-          Export to Obsidian
-        </DropdownMenuItem>
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>All your knowledge</DropdownMenuLabel>
+          <DropdownMenuItem
+            onClick={() => run("Obsidian vault export", exportObsidian)}
+          >
+            <Vault className="size-4" />
+            Export to Obsidian
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   );

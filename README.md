@@ -844,7 +844,7 @@ The frontend is developed independently from the backend. Where the backend isn'
 - [x] Entity detail panel shows all fields with working navigation — aliases, stats, research timeline linking to sessions, related entities (`GET /knowledge/entities/{name}`)
 - [x] Graph filters work (type, session, min mentions) — checked in mock mode and against the real backend (`e2e/knowledge-live.spec.ts`)
 - [ ] Dashboard shows 5 chart/stat components with real or mock data
-- [ ] Export triggers file downloads (Markdown, JSON, Obsidian)
+- [x] Export triggers file downloads (Markdown, JSON, Obsidian) — Markdown, JSON and the Obsidian ZIP download from the real backend, with loading/success/error toasts (`e2e/export.spec.ts`); the vault's wikilinks are checked by the backend tests
 - [ ] Share dialog generates and copies link
 - [ ] Scheduled research UI: create, edit, pause, delete
 - [ ] Notification bell with unread count and dropdown

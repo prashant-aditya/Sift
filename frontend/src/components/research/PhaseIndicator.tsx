@@ -1,6 +1,15 @@
 "use client";
 
-import { BrainCircuit, Search, Cog, Sparkles } from "lucide-react";
+import {
+  BrainCircuit,
+  Search,
+  Cog,
+  Sparkles,
+  ListTree,
+  Database,
+  FileSearch,
+  History,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { ResearchPhase } from "@/types/research";
 import type { LucideIcon } from "lucide-react";
@@ -17,8 +26,12 @@ interface PhaseConfig {
 
 const PHASE_CONFIGS: Record<string, PhaseConfig> = {
   decomposing: { label: "Decomposing query...", icon: BrainCircuit },
+  decomposed: { label: "Planning searches...", icon: ListTree },
   searching: { label: "Searching sources...", icon: Search },
   processing: { label: "Processing results...", icon: Cog },
+  storing: { label: "Indexing results...", icon: Database },
+  retrieving: { label: "Finding relevant passages...", icon: FileSearch },
+  cached: { label: "Using a recent answer...", icon: History },
   synthesizing: { label: "Synthesizing answer...", icon: Sparkles },
 };
 

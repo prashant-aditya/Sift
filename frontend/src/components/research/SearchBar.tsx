@@ -38,27 +38,27 @@ const CHAR_COUNT_THRESHOLD = 1900;
 export const SearchBar = forwardRef<HTMLTextAreaElement, SearchBarProps>(
   function SearchBar({ onSubmit, isStreaming = false, defaultSources }, ref) {
     const { sources } = useSources();
+    // Sources the server can search right now (unknown = assume yes).
     const availableSourceNames = useMemo(
-      () => new Set(sources.map((s) => s.name)),
+      () => sources.filter((s) => s.available !== false).map((s) => s.name),
       [sources],
     );
     const [query, setQuery] = useState("");
-    const [activeSources, setActiveSources] = useState<Set<string>>(
-      () => new Set(defaultSources ?? sources.map((s) => s.name)),
-    );
+    // Track what the user switched off, not on: sources that appear later
+    // (e.g. a new plugin from GET /sources) start selected.
+    const [deselected, setDeselected] = useState<Set<string>>(() => new Set());
     const [depth, setDepth] = useState<ResearchDepth>("standard");
     const internalRef = useRef<HTMLTextAreaElement>(null);
     const textareaRef = (ref as React.RefObject<HTMLTextAreaElement>) ?? internalRef;
 
     const effectiveActiveSources = useMemo(() => {
-      if (defaultSources && defaultSources.length > 0) {
-        return defaultSources.filter((s) => availableSourceNames.has(s));
-      }
-      const selected = Array.from(activeSources).filter((s) =>
-        availableSourceNames.has(s),
-      );
-      return selected.length > 0 ? selected : Array.from(availableSourceNames);
-    }, [defaultSources, activeSources, availableSourceNames]);
+      const base =
+        defaultSources && defaultSources.length > 0
+          ? availableSourceNames.filter((s) => defaultSources.includes(s))
+          : availableSourceNames;
+      const selected = base.filter((s) => !deselected.has(s));
+      return selected.length > 0 ? selected : base;
+    }, [defaultSources, deselected, availableSourceNames]);
 
     const canSubmit =
       query.trim().length >= MIN_CHARS &&
@@ -72,17 +72,21 @@ export const SearchBar = forwardRef<HTMLTextAreaElement, SearchBarProps>(
       el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
     }, [query, textareaRef]);
 
-    const handleToggle = useCallback((name: string) => {
-      setActiveSources((prev) => {
-        const next = new Set(prev);
-        if (next.has(name)) {
-          if (next.size > 1) next.delete(name);
-        } else {
-          next.add(name);
-        }
-        return next;
-      });
-    }, []);
+    const handleToggle = useCallback(
+      (name: string) => {
+        setDeselected((prev) => {
+          const next = new Set(prev);
+          if (next.has(name)) {
+            next.delete(name);
+          } else if (effectiveActiveSources.length > 1) {
+            // Keep at least one source selected.
+            next.add(name);
+          }
+          return next;
+        });
+      },
+      [effectiveActiveSources.length],
+    );
 
     const handleSubmit = useCallback(
       (e?: FormEvent) => {

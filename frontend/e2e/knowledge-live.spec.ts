@@ -59,8 +59,13 @@ test("graph, entity detail and session filter use the backend", async ({ page })
   expect(scoped.nodes.length).toBeLessThan(total);
   await expect(select).toHaveText(/PostgreSQL MVCC/);
 
+  // Background entity extraction can grow the graph mid-test, so compare
+  // with what the page itself received, not the count from page load.
+  const fullAgain = page.waitForResponse((r) => r.url().endsWith("/api/v1/knowledge/graph"));
   await page.getByRole("button", { name: "Full" }).click();
-  await expect(counts(page)).toHaveText(new RegExp(`^${total} nodes`));
+  const refreshed = await (await fullAgain).json();
+  expect(refreshed.nodes.length).toBeGreaterThanOrEqual(total);
+  await expect(counts(page)).toHaveText(new RegExp(`^${refreshed.nodes.length} nodes`));
 
   expect(problems).toEqual([]);
 });

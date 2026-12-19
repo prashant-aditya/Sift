@@ -77,6 +77,23 @@ export async function apiFetchBlob(
   return res.blob();
 }
 
+/**
+ * A short, user-facing description of a failed API call, for toasts.
+ * Prefers the server's `detail` message; falls back to the HTTP status.
+ */
+export function apiErrorMessage(error: unknown, fallback = "Something went wrong."): string {
+  if (error instanceof ApiError) {
+    if (error.status === 401) return "Sign in to do that.";
+    if (error.status === 403) return "You don't have access to this.";
+    if (error.status === 404) return "Not found. It may have been deleted.";
+    const detail = (error.body as { detail?: unknown } | null)?.detail;
+    if (typeof detail === "string" && detail.trim()) return detail;
+    return `${fallback} (HTTP ${error.status})`;
+  }
+  if (error instanceof TypeError) return "Couldn't reach the Sift server.";
+  return fallback;
+}
+
 export function sseUrl(path: string): string {
   return `${API_BASE}${path}`;
 }

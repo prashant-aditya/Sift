@@ -7,6 +7,7 @@ import {
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuLabel,
@@ -57,16 +58,19 @@ export function UserMenu() {
       </DropdownMenuTrigger>
 
       <DropdownMenuContent align="end" side="bottom" sideOffset={8}>
-        <DropdownMenuLabel className="font-normal">
-          <div className="flex flex-col gap-0.5">
-            <p className="text-sm font-medium leading-none">{displayName}</p>
-            {displayName !== email && (
-              <p className="text-xs leading-none text-muted-foreground">
-                {email}
-              </p>
-            )}
-          </div>
-        </DropdownMenuLabel>
+        {/* Base UI requires group labels to sit inside a group. */}
+        <DropdownMenuGroup>
+          <DropdownMenuLabel className="font-normal">
+            <div className="flex flex-col gap-0.5">
+              <p className="text-sm font-medium leading-none">{displayName}</p>
+              {displayName !== email && (
+                <p className="text-xs leading-none text-muted-foreground">
+                  {email}
+                </p>
+              )}
+            </div>
+          </DropdownMenuLabel>
+        </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => router.push("/settings")}>
           <UserIcon className="size-4" />

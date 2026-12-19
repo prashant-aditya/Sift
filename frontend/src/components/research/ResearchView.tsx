@@ -162,7 +162,8 @@ export function ResearchView({
 
   const hasCitations = citations.length > 0;
   const isInitialLoading =
-    (phase === "decomposing" || phase === "searching") && !tokens;
+    (phase === "decomposing" || phase === "decomposed" || phase === "searching") &&
+    !tokens;
   const isComplete = phase === "complete";
   const isError = phase === "error";
   const hasNoResults = isComplete && !tokens && citations.length === 0;
