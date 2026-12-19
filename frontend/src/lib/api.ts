@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase";
+import { getCurrentSession } from "@/lib/auth-session";
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -18,19 +18,14 @@ export class ApiError extends Error {
  *
  * Reads the session through the Supabase client rather than parsing the
  * `sb-*-auth-token` cookie directly: `@supabase/ssr` base64-encodes and
- * chunks that cookie, and `getSession()` also refreshes an expired token.
+ * chunks that cookie, and the client also refreshes an expired token. The
+ * session is shared (see `lib/auth-session.ts`) so concurrent requests don't
+ * fight over Supabase's browser lock.
  */
 export async function getAuthHeaders(): Promise<Record<string, string>> {
-  if (typeof window === "undefined") return {};
-  const supabase = createClient();
-  if (!supabase) return {};
-  try {
-    const { data } = await supabase.auth.getSession();
-    const token = data.session?.access_token;
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
-  }
+  const session = await getCurrentSession();
+  const token = session?.access_token;
+  return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 export async function apiFetch<T>(

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { User, AuthError } from "@supabase/supabase-js";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase";
+import { getCurrentSession, subscribeToSession } from "@/lib/auth-session";
 
 interface UseAuthReturn {
   user: User | null;
@@ -33,18 +34,22 @@ export function useAuth(): UseAuthReturn {
       return;
     }
 
-    supabase.auth.getUser().then(({ data }) => {
-      setUser(data.user);
+    let active = true;
+    getCurrentSession().then((session) => {
+      if (!active) return;
+      setUser(session?.user ?? null);
       setIsLoading(false);
     });
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    const unsubscribe = subscribeToSession((session) => {
       setUser(session?.user ?? null);
+      setIsLoading(false);
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, [supabase]);
 
   const signIn = useCallback(
