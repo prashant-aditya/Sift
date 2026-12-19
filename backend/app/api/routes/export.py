@@ -13,6 +13,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.api.access import load_session_for
 from app.api.dependencies import get_current_user
 from app.db.models import ResearchSession, ResearchTurn, User
 from app.knowledge.export import (
@@ -111,13 +112,12 @@ async def export_session(
     """Download one session as Markdown or JSON."""
     sm = _sessionmaker(request)
     async with sm() as db:
-        session = await db.get(ResearchSession, session_id)
-        if session is None or session.user_id != user.id:
-            raise HTTPException(status_code=404, detail="Session not found")
+        session, _role = await load_session_for(db, session_id, user, "viewer")
+        owner_id = session.user_id or user.id
         (exported,) = await _load_sessions(db, [session])
 
     graph = await KnowledgeGraph(sm).get_session_graph(
-        user_id=user.id, session_id=session_id
+        user_id=owner_id, session_id=session_id
     )
     now = datetime.now(timezone.utc)
     base = safe_filename(exported.name, fallback=f"session-{session_id}")

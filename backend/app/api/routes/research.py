@@ -16,10 +16,11 @@ from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.api.access import load_session_for
 from app.api.dependencies import get_optional_user, get_current_user
 from app.core.context_manager import ContextManager
 from app.core.orchestrator import ResearchOrchestrator
-from app.db.models import User, ResearchSession
+from app.db.models import User
 from app.sources.registry import SourceRegistry
 
 router = APIRouter(prefix="/api/v1", tags=["research"])
@@ -201,10 +202,11 @@ async def followup(
         getattr(request.app.state, "context_manager", None) or ContextManager()
     )
 
-    # Enforce ownership for authenticated followups.
-    session = await db.get(ResearchSession, session_id)
-    if session is None or session.user_id != user.id:
-        raise HTTPException(status_code=404, detail="Session not found")
+    # Owners and editors may add follow-ups; viewers only read (403).
+    session, _role = await load_session_for(db, session_id, user, "editor")
+    # The turn, and the knowledge extracted from it, belong to the session's
+    # owner, also when an editor asks.
+    owner_id = session.user_id or user.id
 
     context = await context_manager.build_context(str(session_id), db)
     augmented_query = (
@@ -218,6 +220,6 @@ async def followup(
             augmented_query=augmented_query,
             sources=body.sources,
             depth=body.depth,
-            user_id=user.id,
+            user_id=owner_id,
         )
     )

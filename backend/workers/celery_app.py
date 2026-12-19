@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 from celery import Celery
+from celery.schedules import crontab
 
 from app.observability import install as install_observability
 from app.observability.celery_hooks import install as install_task_tracing
@@ -27,7 +28,7 @@ celery_app = Celery(
     "sift",
     broker=_env("CELERY_BROKER_URL", _redis_url_fallback("redis://redis:6379/0")),
     backend=_env("CELERY_RESULT_BACKEND", _redis_url_fallback("redis://redis:6379/0")),
-    include=["workers.tasks", "workers.callbacks"],
+    include=["workers.tasks", "workers.callbacks", "workers.scheduled"],
 )
 
 celery_app.conf.update(
@@ -45,6 +46,15 @@ celery_app.conf.update(
         "workers.callbacks.process_results": {"queue": "ingestion"},
         "workers.tasks.refresh_research": {"queue": "ingestion"},
         "workers.tasks.extract_knowledge": {"queue": "ingestion"},
+        # Long jobs get their own queue so they never hold up a live search.
+        "workers.scheduled.*": {"queue": "background"},
+    },
+    # Celery Beat (the `beat` compose service).
+    beat_schedule={
+        "scheduled-research-daily": {
+            "task": "workers.scheduled.run_scheduled_research",
+            "schedule": crontab(hour=7, minute=0),
+        },
     },
 )
 

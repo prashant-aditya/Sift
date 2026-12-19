@@ -2334,10 +2334,26 @@ Where the build differs from the plan below:
 - **Plugins:** `plugins/<name>/config.yaml` (validated by `PluginConfig` in `app/sources/plugin.py`) is enough for a JSON API; an optional `__init__.py` can subclass `SourcePlugin` and override `build_params`/`parse_item`/`search`. Broken plugins, and plugins whose name clashes with a built-in, are skipped with a warning. Plugin rate limits join the shared token-bucket limiter. Requires `PyYAML`. Guide: `docs/custom-source-plugins.md`; example: `plugins/stackoverflow/` (`SO_API_KEY` optional).
 - **`GET /api/v1/sources`** is public and returns `[{name, display_name, description, kind: builtin|plugin, available, unavailable_reason}]`, built-ins first.
 - **Export** (`app/knowledge/export.py`, `app/api/routes/export.py`):
-  - `GET /api/v1/sessions/{id}/export?format=markdown|json` (owner only; 404 otherwise) and `GET /api/v1/knowledge/export?format=obsidian|json` (archived sessions excluded, up to 5,000 entities).
+  - `GET /api/v1/sessions/{id}/export?format=markdown|json` (anyone with access to the session: owner, editor or viewer; 404 otherwise) and `GET /api/v1/knowledge/export?format=obsidian|json` (archived sessions excluded, up to 5,000 entities).
   - JSON exports are versioned: `sift.session.v1` and `sift.knowledge.v1`.
   - The Obsidian ZIP has a `Sift Knowledge/` folder with an index note, `Entities/` notes (YAML frontmatter, outgoing and incoming relationships, sessions) and `Sessions/` notes. Every `[[wikilink]]` points to a note in the ZIP; links to entities or sessions that weren't exported are dropped. Checked live: 54 notes, 53 distinct links, none broken.
   - Filenames are made safe for Windows, macOS and Obsidian; `Content-Disposition` carries both an ASCII and a UTF-8 name.
+- **Scheduled research (Sprint 10):**
+  - Migration `0004` adds `research_schedules`, `notifications`, `session_collaborators` and `session_share_links`, plus `users.email` and `research_sessions.tags`/`schedule_id`.
+  - Schedules also store `depth` (default `standard`) and `last_results` (the URLs each topic found last time, used for "N new sources"). `GET /schedules` adds `next_run`. Up to 10 topics of 200 characters; unknown sources are rejected with 422.
+  - `{topic}` in `query_template` is replaced by each topic; without it, the topic is appended.
+  - Celery Beat (new `beat` service in both compose files) sends `workers.scheduled.run_scheduled_research` at 07:00 UTC. It queues `run_schedule` for each active schedule that is due: daily after 20 h, weekly after 6 days 20 h, so a late run doesn't skip a day. Both run on the new `background` queue, which the worker now listens on.
+  - `run_schedule` claims the schedule first (sets `last_run`), so two triggers can't run it twice. It researches each topic in the worker process, tags each session `scheduled` and links it to the schedule, then sends one `knowledge_update` notification per run ("Your daily briefing is ready: …", with new sources per topic). A topic that fails is reported in the notification; the others still run.
+  - Extra: `POST /api/v1/schedules/{id}/run` (202) queues a run now; 503 if the queue is unavailable.
+  - Checked live: a run took 38 s for one topic and produced a tagged session and a notification that opens it.
+- **Notifications:** `GET /api/v1/notifications?unread=true&limit=` (newest first), `PATCH /api/v1/notifications/{id}/read` (204) and, extra, `POST /api/v1/notifications/read-all` (204). The model and API also cover the notification half of CP-4.6.2/4.6.3, ticked in Sprint 13 once suggestions exist.
+- **Analytics:** `GET /api/v1/analytics` returns the fields above in the frontend's shape, plus `knowledge_by_week` (running totals). Source performance comes from the per-source metrics saved with each turn; `circuit_breaker` state is read from Redis with a 0.5 s limit and left out if Redis is unavailable. Weeks are ISO weeks (`2026-W51`), the last 12. Measured: 1,500 turns and 1,000 entities in about 40 ms (test); about 270 ms live.
+- **Sharing:**
+  - `POST /sessions/{id}/share {role}` returns `{url, token, collaborators}`; the active link for a role is reused, so sharing twice gives the same link. `DELETE /sessions/{id}/share` turns links off (people who joined keep access). `GET /sessions/{id}/collaborators`, and `DELETE /sessions/{id}/collaborators/{user_id}` (owner, or a collaborator leaving).
+  - Opening `GET /sessions/{id}?share=<token>` signed in joins the caller with the link's role, never lowering a role they already have. Signed out, a valid link gives read-only access without joining.
+  - Viewers can read and export; editors can also add follow-ups; only the owner can rename, archive or share. No access returns 404 (so a session's existence isn't revealed); too little access returns 403.
+  - `GET /sessions` and `GET /sessions/{id}` now include `tags` and the caller's `role`; `?include_shared=true` also lists sessions shared with the caller (the web app's sidebar asks for them).
+  - The user's email is saved from the token, so collaborators can be shown by email.
 
 ---
 
@@ -2502,11 +2518,11 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Engineer | **Files:** `workers/scheduled.py`, `db/models.py` (extend) | **Duration:** 2 days
 
-- [ ] **CP-3.7.1** Add `ResearchSchedule` model: `query_template`, `topics`, `frequency` (daily/weekly), `sources`, `is_active`, `last_run`
-- [ ] **CP-3.7.2** Implement Celery Beat schedule: `run_scheduled_research` at 7 AM UTC daily
-- [ ] **CP-3.7.3** Scheduled task: for each active schedule, run research pipeline, store as tagged session, compare with previous run
-- [ ] **CP-3.7.4** API endpoints: `POST /api/v1/schedules`, `GET /api/v1/schedules`, `PATCH /api/v1/schedules/{id}`, `DELETE /api/v1/schedules/{id}`
-- [ ] **CP-3.7.5** Write tests: schedule creation, Celery Beat trigger, result storage
+- [x] **CP-3.7.1** Add `ResearchSchedule` model: `query_template`, `topics`, `frequency` (daily/weekly), `sources`, `is_active`, `last_run`
+- [x] **CP-3.7.2** Implement Celery Beat schedule: `run_scheduled_research` at 7 AM UTC daily
+- [x] **CP-3.7.3** Scheduled task: for each active schedule, run research pipeline, store as tagged session, compare with previous run
+- [x] **CP-3.7.4** API endpoints: `POST /api/v1/schedules`, `GET /api/v1/schedules`, `PATCH /api/v1/schedules/{id}`, `DELETE /api/v1/schedules/{id}`
+- [x] **CP-3.7.5** Write tests: schedule creation, Celery Beat trigger, result storage
 
 **Checkpoint Review:**
 - Users can create daily/weekly research schedules
@@ -2519,14 +2535,14 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Lead | **Files:** `api/routes/analytics.py` | **Duration:** 1 day
 
-- [ ] **CP-3.8.1** Implement `GET /api/v1/analytics` returning:
+- [x] **CP-3.8.1** Implement `GET /api/v1/analytics` returning:
   - `total_sessions`, `total_queries`, `total_entities`
   - `knowledge_graph_stats`: nodes, edges
   - `source_performance`: avg latency, success rate per source
   - `cache_stats`: hit rate, avg hit/miss latency
   - `research_by_week`: query counts over time
   - `top_entities`: most-mentioned entities
-- [ ] **CP-3.8.2** Write tests: analytics response structure validation
+- [x] **CP-3.8.2** Write tests: analytics response structure validation
 
 **Checkpoint Review:**
 - Analytics endpoint returns meaningful data within <2s
@@ -2537,10 +2553,10 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Engineer | **Duration:** 2 days
 
-- [ ] **CP-3.9.1** Add `session_collaborators` join table: `user_id`, `session_id`, `role` ("viewer" | "editor")
-- [ ] **CP-3.9.2** `POST /api/v1/sessions/{id}/share` — generate shareable link with role
-- [ ] **CP-3.9.3** Shared sessions: viewers can read, editors can add follow-up queries
-- [ ] **CP-3.9.4** Write tests: share creation, viewer access, editor access, unauthorized access blocked
+- [x] **CP-3.9.1** Add `session_collaborators` join table: `user_id`, `session_id`, `role` ("viewer" | "editor")
+- [x] **CP-3.9.2** `POST /api/v1/sessions/{id}/share` — generate shareable link with role
+- [x] **CP-3.9.3** Shared sessions: viewers can read, editors can add follow-up queries
+- [x] **CP-3.9.4** Write tests: share creation, viewer access, editor access, unauthorized access blocked
 
 **Checkpoint Review:**
 - Users can share research sessions via link
@@ -2552,14 +2568,14 @@ Where the build differs from the plan below:
 
 | # | Criteria | Status |
 |---|----------|--------|
-| 1 | All 9 goals completed and merged to `main` | [ ] |
-| 2 | Knowledge graph stores entities/relationships, grows per session | [ ] |
-| 3 | Recall queries work across sessions (<2s response) | [ ] |
-| 4 | Export to Markdown/JSON/Obsidian works | [ ] |
-| 5 | Scheduled research runs via Celery Beat | [ ] |
-| 6 | Analytics endpoint operational | [ ] |
-| 7 | Collaborative sessions with role-based access | [ ] |
-| 8 | Plugin system auto-discovers custom sources | [ ] |
+| 1 | All 9 goals completed and merged to `main` | [ ] — all 9 goals done on `backend`; merging to `main` is yours |
+| 2 | Knowledge graph stores entities/relationships, grows per session | [x] |
+| 3 | Recall queries work across sessions (<2s response) | [x] |
+| 4 | Export to Markdown/JSON/Obsidian works | [x] |
+| 5 | Scheduled research runs via Celery Beat | [x] |
+| 6 | Analytics endpoint operational | [x] |
+| 7 | Collaborative sessions with role-based access | [x] |
+| 8 | Plugin system auto-discovers custom sources | [x] |
 
 **Phase 3 Deliverable:** Full knowledge operating system — research, remember, connect, share, export, schedule.
 

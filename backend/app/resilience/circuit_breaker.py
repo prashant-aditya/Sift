@@ -97,6 +97,10 @@ class CircuitBreaker:
         else:
             await self._record_failure()
 
+    async def current_state(self) -> str:
+        """The breaker's state ("closed", "open" or "half_open"), read-only."""
+        return await self._get_state()
+
     async def _get_state(self) -> str:
         raw = await self.redis.get(self._k("state"))
         state = (raw or self.STATE_CLOSED).strip().lower()
