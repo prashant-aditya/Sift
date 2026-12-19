@@ -8,25 +8,35 @@ yields structured SSE-compatible dicts consumed by ``EventSourceResponse``.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import time
 import uuid
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Optional
 from uuid import UUID
 
+import httpx
+
 from app.cache.redis_cache import ResearchCache
+from app.config import get_settings
+from app.core.llm_timeouts import TIMEOUT_MESSAGE
+from app.core.prompts import NO_SOURCES_RESPONSE
 from app.core.query_analyzer import QueryAnalyzer
 from app.core.synthesizer import Synthesizer
+from app.db.models import DEFAULT_SESSION_NAME, session_title_from_query
 from app.db.vector_store import VectorStore
 from app.db.vector_store import RetrievedChunk
 from app.ingestion.chunker import Chunk
 from app.ingestion.embedder import EmbeddingGenerator
 from app.ingestion.pipeline import IngestionPipeline
+from app.observability import annotate, annotate_trace, set_summary, span, traced
 from app.retrieval.dense import DenseRetriever
 from app.retrieval.hybrid_retriever import HybridRetriever
-from app.sources.base import SourceAdapter, SourceResult
+from app.sources.base import SourceAdapter, SourceError, SourceResult
 from app.sources.registry import SourceRegistry
 
 logger = logging.getLogger(__name__)
@@ -36,6 +46,70 @@ DEPTH_CONFIG: dict[str, dict[str, int]] = {
     "standard": {"max_results_per_source": 5, "retrieval_top_k": 15},
     "deep": {"max_results_per_source": 10, "retrieval_top_k": 20},
 }
+
+
+@dataclass
+class FanOut:
+    """What one source fan-out produced.
+
+    ``source_stats`` maps each searched source to
+    ``{"results": int, "latency_ms": int, "error": str | None}``: one entry
+    per source, so every source gets exactly one terminal SSE event.
+    """
+
+    results: list[SourceResult] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    chunks: list[Chunk] | None = None
+    source_stats: dict[str, dict[str, Any]] = field(default_factory=dict)
+    sources_used: int = 0
+
+
+FAILED_MESSAGE = "Research failed on the server. Please try again."
+
+
+async def _guarded(
+    events: AsyncGenerator[dict[str, str], None], *, session_id: str
+) -> AsyncGenerator[dict[str, str], None]:
+    """Pass events through; an unexpected failure ends the stream with an
+    ``error`` event instead of a broken connection."""
+    try:
+        async for ev in events:
+            yield ev
+    except asyncio.CancelledError:
+        raise
+    except (TimeoutError, httpx.TimeoutException) as exc:
+        logger.error(
+            "Research pipeline timed out session=%s: %s", session_id, exc, exc_info=True
+        )
+        yield _sse_event(
+            "error", {"message": TIMEOUT_MESSAGE, "session_id": session_id}
+        )
+    except Exception:
+        logger.exception("Research pipeline failed session=%s", session_id)
+        yield _sse_event("error", {"message": FAILED_MESSAGE, "session_id": session_id})
+
+
+def _source_events(stats: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
+    """One terminal event per searched source: ``source_error`` when it
+    failed without results, otherwise ``source_complete`` (results may be 0)."""
+    events: list[dict[str, str]] = []
+    for name, st in stats.items():
+        if not st.get("results") and st.get("error"):
+            events.append(
+                _sse_event("source_error", {"source": name, "error": st["error"]})
+            )
+        else:
+            events.append(
+                _sse_event(
+                    "source_complete",
+                    {
+                        "source": name,
+                        "results_count": int(st.get("results") or 0),
+                        "latency_ms": int(st.get("latency_ms") or 0),
+                    },
+                )
+            )
+    return events
 
 
 def _sse_event(event: str, data: dict[str, Any]) -> dict[str, str]:
@@ -105,7 +179,12 @@ class ResearchOrchestrator:
         celery_app: Any | None = None,
         cache: ResearchCache | None = None,
         db_sessionmaker: Any | None = None,
+        knowledge_updater: Any | None = None,
     ) -> None:
+        self._knowledge_updater = knowledge_updater
+        # In-process knowledge updates still running (fallback when Celery is
+        # unavailable); held so they are not garbage-collected mid-flight.
+        self._background_tasks: set[asyncio.Task[Any]] = set()
         self._query_analyzer = query_analyzer
         self._source_registry = source_registry
         self._ingestion_pipeline = ingestion_pipeline
@@ -119,6 +198,7 @@ class ResearchOrchestrator:
             dense=DenseRetriever(vector_store=vector_store, embedder=embedder)
         )
 
+    @traced("db.persist_session", inputs=("session_id",), output=False)
     async def _persist_session(
         self, session_id: str, *, user_id: UUID | None = None
     ) -> None:
@@ -145,6 +225,7 @@ class ResearchOrchestrator:
         except Exception:
             logger.exception("Failed to persist research session")
 
+    @traced("db.persist_turn", inputs=("session_id", "metrics"), output=False)
     async def _persist_turn(
         self,
         *,
@@ -154,30 +235,36 @@ class ResearchOrchestrator:
         answer: str,
         citations: list[dict[str, Any]],
         metrics: dict[str, Any],
-    ) -> None:
+    ) -> str | None:
+        """Save the turn; returns its id, or ``None`` when nothing was saved."""
         if self._db_sessionmaker is None:
-            return
+            return None
         try:
             from app.db.models import ResearchTurn
 
             sid = UUID(session_id)
+            turn_id = uuid.uuid4()
             async with self._db_sessionmaker() as db:
-                if user_id is not None:
-                    # Best-effort ownership attachment. If the session row does not
-                    # exist yet, it will be created by _persist_session().
-                    try:
-                        from app.db.models import ResearchSession
+                # Best-effort session updates: ownership, a title from the first
+                # question, and activity time. If the session row does not exist
+                # yet, it will be created by _persist_session().
+                try:
+                    from app.db.models import ResearchSession
 
-                        session = await db.get(ResearchSession, sid)
-                        if session is not None and session.user_id is None:
+                    session = await db.get(ResearchSession, sid)
+                    if session is not None:
+                        if user_id is not None and session.user_id is None:
                             session.user_id = user_id
-                    except Exception:
-                        # Never block the request on a failed ownership update.
-                        pass
+                        if session.name in ("", DEFAULT_SESSION_NAME):
+                            session.name = session_title_from_query(query)
+                        session.updated_at = datetime.now(timezone.utc)
+                except Exception:
+                    # Never block the request on a failed session update.
+                    pass
 
                 db.add(
                     ResearchTurn(
-                        id=uuid.uuid4(),
+                        id=turn_id,
                         session_id=sid,
                         query=query,
                         answer=answer,
@@ -186,8 +273,79 @@ class ResearchOrchestrator:
                     )
                 )
                 await db.commit()
+            return str(turn_id)
         except Exception:
             logger.exception("Failed to persist research turn")
+            return None
+
+    def _schedule_knowledge_update(
+        self,
+        *,
+        turn_id: str | None,
+        user_id: UUID | None,
+        session_id: str,
+        query: str,
+        answer: str,
+    ) -> None:
+        """Queue entity extraction for a saved, signed-in turn.
+
+        Runs on the Celery ``ingestion`` queue; in-process when Celery is not
+        configured or the enqueue fails.  Never raises: the research response
+        has already been sent.
+        """
+        text = (answer or "").strip()
+        if (
+            user_id is None
+            or turn_id is None
+            or not text
+            or text == NO_SOURCES_RESPONSE.strip()
+            or not get_settings().knowledge_extraction_enabled
+        ):
+            return
+
+        kwargs = {
+            "user_id": str(user_id),
+            "session_id": session_id,
+            "query": query,
+            "answer": text,
+        }
+        with span("enqueue_knowledge_update") as step:
+            if self._celery_app is not None:
+                try:
+                    self._celery_app.signature(
+                        "workers.tasks.extract_knowledge",
+                        kwargs=kwargs,
+                        queue="ingestion",
+                    ).apply_async()
+                    step.set_attr(mode="celery")
+                    return
+                except Exception as exc:
+                    step.set_error(exc)
+                    logger.exception("Failed to enqueue knowledge update")
+
+            if self._knowledge_updater is None:
+                step.set_attr(mode="skipped")
+                return
+            step.set_attr(mode="inline")
+            # A fresh context: the request's trace may end before this does.
+            task = asyncio.get_running_loop().create_task(
+                self._run_knowledge_update(kwargs), context=contextvars.Context()
+            )
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
+
+    async def _run_knowledge_update(self, kwargs: dict[str, str]) -> None:
+        try:
+            await self._knowledge_updater.process_turn(**kwargs)
+        except Exception:
+            logger.exception(
+                "In-process knowledge update failed session=%s", kwargs["session_id"]
+            )
+
+    async def drain_background_tasks(self) -> None:
+        """Wait for in-process knowledge updates (tests and shutdown)."""
+        while self._background_tasks:
+            await asyncio.gather(*list(self._background_tasks))
 
     async def followup(
         self,
@@ -208,14 +366,17 @@ class ResearchOrchestrator:
           for retrieval/synthesis.
         """
         await self._persist_session(session_id, user_id=user_id)
-        async for ev in self._run_pipeline(
+        async for ev in _guarded(
+            self._run_pipeline(
+                session_id=session_id,
+                query=query,
+                pipeline_query=augmented_query,
+                sources=sources,
+                depth=depth,
+                enable_cache=False,
+                user_id=user_id,
+            ),
             session_id=session_id,
-            query=query,
-            pipeline_query=augmented_query,
-            sources=sources,
-            depth=depth,
-            enable_cache=False,
-            user_id=user_id,
         ):
             yield ev
 
@@ -261,14 +422,17 @@ class ResearchOrchestrator:
         """
         session_id = str(uuid.uuid4())
         await self._persist_session(session_id, user_id=user_id)
-        async for ev in self._run_pipeline(
+        async for ev in _guarded(
+            self._run_pipeline(
+                session_id=session_id,
+                query=query,
+                pipeline_query=query,
+                sources=sources,
+                depth=depth,
+                enable_cache=True,
+                user_id=user_id,
+            ),
             session_id=session_id,
-            query=query,
-            pipeline_query=query,
-            sources=sources,
-            depth=depth,
-            enable_cache=True,
-            user_id=user_id,
         ):
             yield ev
 
@@ -286,19 +450,30 @@ class ResearchOrchestrator:
         config = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["standard"])
         query_hash = ResearchCache.hash_query(pipeline_query)
         start = time.perf_counter()
+        # query: the runs list title in Traces-ui (the full text is in the root
+        # span's inputs).
+        annotate_trace(session_id=session_id, depth=depth, query=str(query or "")[:160])
+        set_summary(depth=depth, cached=False)
 
         # --- Cache check (Tier 1) ---
         if enable_cache and self._cache is not None:
-            try:
-                cache_result = await self._cache.get_research(query_hash)
-            except Exception:
-                cache_result = None
+            with span("cache_lookup", query_hash=query_hash[:16]) as lookup:
+                try:
+                    cache_result = await self._cache.get_research(query_hash)
+                except Exception as exc:
+                    lookup.set_attr(cache_error=f"{type(exc).__name__}: {exc}")
+                    cache_result = None
+                lookup.set_attr(
+                    hit=cache_result is not None,
+                    fresh=bool(cache_result is not None and cache_result.is_fresh),
+                )
 
             if cache_result is not None and cache_result.is_fresh:
+                set_summary(cached=True)
                 cached_citations = cache_result.data.get("citations") or []
                 cached_answer = str(cache_result.data.get("answer") or "")
                 cached_sources_used = int(cache_result.data.get("sources_used") or 0)
-                await self._persist_turn(
+                turn_id = await self._persist_turn(
                     session_id=session_id,
                     user_id=user_id,
                     query=query,
@@ -315,13 +490,21 @@ class ResearchOrchestrator:
                     session_id=session_id, cached=cache_result.data
                 ):
                     yield ev
+                self._schedule_knowledge_update(
+                    turn_id=turn_id,
+                    user_id=user_id,
+                    session_id=session_id,
+                    query=query,
+                    answer=cached_answer,
+                )
                 return
 
             if cache_result is not None and not cache_result.is_fresh:
+                set_summary(cached=True, stale=True)
                 cached_citations = cache_result.data.get("citations") or []
                 cached_answer = str(cache_result.data.get("answer") or "")
                 cached_sources_used = int(cache_result.data.get("sources_used") or 0)
-                await self._persist_turn(
+                turn_id = await self._persist_turn(
                     session_id=session_id,
                     user_id=user_id,
                     query=query,
@@ -339,26 +522,35 @@ class ResearchOrchestrator:
                     session_id=session_id, cached=cache_result.data
                 ):
                     yield ev
+                self._schedule_knowledge_update(
+                    turn_id=turn_id,
+                    user_id=user_id,
+                    session_id=session_id,
+                    query=query,
+                    answer=cached_answer,
+                )
 
                 if self._celery_app is not None:
-                    try:
-                        self._celery_app.signature(
-                            "workers.tasks.refresh_research",
-                            kwargs={
-                                "query_hash": query_hash,
-                                "query": pipeline_query,
-                                "sources": sources,
-                                "depth": depth,
-                            },
-                            queue="ingestion",
-                        ).apply_async()
-                    except Exception:
-                        logger.exception("Failed to enqueue cache refresh")
+                    with span("enqueue_refresh"):
+                        try:
+                            self._celery_app.signature(
+                                "workers.tasks.refresh_research",
+                                kwargs={
+                                    "query_hash": query_hash,
+                                    "query": pipeline_query,
+                                    "sources": sources,
+                                    "depth": depth,
+                                },
+                                queue="ingestion",
+                            ).apply_async()
+                        except Exception:
+                            logger.exception("Failed to enqueue cache refresh")
                 return
 
         # --- Step 1: Analyze query → sub-queries ---
         yield _sse_event("status", {"phase": "decomposing", "session_id": session_id})
         sub_queries = await self._query_analyzer.decompose(pipeline_query)
+        set_summary(sub_queries=len(sub_queries))
         yield _sse_event(
             "status",
             {
@@ -370,6 +562,7 @@ class ResearchOrchestrator:
         # --- Step 2: Fan-out searches across sources ---
         adapters = self._resolve_adapters(sources)
         if not adapters:
+            set_summary(sources_used=0, no_sources=True)
             await self._persist_turn(
                 session_id=session_id,
                 user_id=user_id,
@@ -403,33 +596,28 @@ class ResearchOrchestrator:
                 "sub_queries_count": len(sub_queries),
             },
         )
+        searched = {a.name for a in adapters}
+        for name, reason in self._unavailable_requested(sources):
+            if name not in searched:
+                yield _sse_event("source_error", {"source": name, "error": reason})
 
-        (
-            flat_results,
-            source_errors,
-            chunks,
-            source_counts,
-            sources_used,
-        ) = await self._fan_out_searches(
+        fan = await self._fan_out_searches(
             adapters,
             sub_queries,
             config["max_results_per_source"],
             session_id=session_id,
         )
+        flat_results = fan.results
+        source_errors = fan.errors
+        chunks = fan.chunks
+        sources_used = fan.sources_used
+        source_metrics = fan.source_stats or None
 
-        counts_iter = (
-            source_counts or dict(_aggregate_source_counts(flat_results))
-        ).items()
-        for source_name, count in counts_iter:
-            yield _sse_event(
-                "source_complete",
-                {
-                    "source": source_name,
-                    "results_count": count,
-                },
-            )
+        for ev in _source_events(fan.source_stats):
+            yield ev
 
         if (sources_used or len(flat_results)) == 0:
+            set_summary(sources_used=0, source_errors=len(source_errors))
             await self._persist_turn(
                 session_id=session_id,
                 user_id=user_id,
@@ -441,6 +629,7 @@ class ResearchOrchestrator:
                     "cached": False,
                     "sources_used": 0,
                     "errors": source_errors or None,
+                    "sources": source_metrics,
                     "duration_ms": int((time.perf_counter() - start) * 1000),
                 },
             )
@@ -495,11 +684,15 @@ class ResearchOrchestrator:
                 "status", {"phase": "storing", "chunks_count": len(chunks)}
             )
             collection_name = VectorStore.collection_name_for_session(session_id)
-            upserted = await asyncio.to_thread(
-                self._vector_store.upsert_chunks,
-                collection_name,
-                chunks,
-            )
+            with span(
+                "vector_store.upsert", collection=collection_name, chunks=len(chunks)
+            ) as upsert:
+                upserted = await asyncio.to_thread(
+                    self._vector_store.upsert_chunks,
+                    collection_name,
+                    chunks,
+                )
+                upsert.set_attr(upserted=upserted)
             logger.info("Stored %d chunks for session %s", upserted, session_id)
         else:
             yield _sse_event(
@@ -525,12 +718,23 @@ class ResearchOrchestrator:
         # --- Step 6: Stream synthesis via LLM ---
         yield _sse_event("status", {"phase": "synthesizing"})
         full_answer = ""
-        async for token in self._synthesizer.synthesize(pipeline_query, relevant):
-            full_answer += token
-            yield _sse_event("token", {"content": token})
+        with span("synthesize", chunks=len(relevant)) as synth:
+            token_events = 0
+            async for token in self._synthesizer.synthesize(pipeline_query, relevant):
+                full_answer += token
+                token_events += 1
+                yield _sse_event("token", {"content": token})
+            synth.set_attr(answer_chars=len(full_answer), token_events=token_events)
 
         # --- Step 7: Complete ---
         citations = _build_frontend_citations(relevant)
+        set_summary(
+            sources_used=sources_used or len(flat_results),
+            chunks=len(chunks),
+            citations=len(citations),
+            answer_chars=len(full_answer),
+            source_errors=len(source_errors),
+        )
         complete_data: dict[str, Any] = {
             "session_id": session_id,
             "sources_used": sources_used or len(flat_results),
@@ -539,7 +743,7 @@ class ResearchOrchestrator:
         if source_errors:
             complete_data["errors"] = source_errors
         yield _sse_event("complete", complete_data)
-        await self._persist_turn(
+        turn_id = await self._persist_turn(
             session_id=session_id,
             user_id=user_id,
             query=query,
@@ -551,20 +755,49 @@ class ResearchOrchestrator:
                 "sources_used": sources_used or len(flat_results),
                 "chunks_count": len(chunks),
                 "errors": source_errors or None,
+                "sources": source_metrics,
                 "duration_ms": int((time.perf_counter() - start) * 1000),
                 "pipeline_query_augmented": pipeline_query != query,
             },
         )
+        self._schedule_knowledge_update(
+            turn_id=turn_id,
+            user_id=user_id,
+            session_id=session_id,
+            query=query,
+            answer=full_answer,
+        )
 
         # --- Cache store (Tier 1 + Tier 2) ---
         if enable_cache and self._cache is not None:
+            with span("cache_store"):
+                await self._store_cache(
+                    query_hash=query_hash,
+                    answer=full_answer,
+                    citations=citations,
+                    sources_used=sources_used or len(flat_results),
+                    source_errors=source_errors,
+                    flat_results=flat_results,
+                )
+
+    async def _store_cache(
+        self,
+        *,
+        query_hash: str,
+        answer: str,
+        citations: list[dict[str, Any]],
+        sources_used: int,
+        source_errors: list[str],
+        flat_results: list[SourceResult],
+    ) -> None:
+        if self._cache is not None:
             try:
                 await self._cache.set_research(
                     query_hash,
                     {
-                        "answer": full_answer,
+                        "answer": answer,
                         "citations": citations,
-                        "sources_used": sources_used or len(flat_results),
+                        "sources_used": sources_used,
                         "errors": source_errors or None,
                     },
                 )
@@ -600,6 +833,21 @@ class ResearchOrchestrator:
 
         return adapters if adapters else self._source_registry.get_available()
 
+    def _unavailable_requested(
+        self, sources: Optional[list[str]]
+    ) -> list[tuple[str, str]]:
+        """Requested source names that cannot be searched, with the reason,
+        so the client can mark them failed instead of waiting forever."""
+        missing: list[tuple[str, str]] = []
+        for name in sources or []:
+            adapter = self._source_registry.get(name)
+            if adapter is None:
+                missing.append((name, "unknown source"))
+            elif not adapter.is_available():
+                missing.append((name, adapter.unavailable_reason() or "not available"))
+        return missing
+
+    @traced("source_fanout", inputs=("sub_queries", "max_results"), output=False)
     async def _fan_out_searches(
         self,
         adapters: list[SourceAdapter],
@@ -607,20 +855,13 @@ class ResearchOrchestrator:
         max_results: int,
         *,
         session_id: str,
-    ) -> tuple[
-        list[SourceResult],
-        list[str],
-        list[Chunk] | None,
-        dict[str, int] | None,
-        int | None,
-    ]:
-        """Search all sources concurrently, optionally via Celery chord.
-
-        Returns:
-          - flat list of SourceResult
-          - list of error strings
-          - chunks (when Celery chord performs ingestion+upsert), else None
-        """
+    ) -> FanOut:
+        """Search all sources concurrently, locally or via a Celery chord
+        (which also ingests and stores the chunks)."""
+        annotate(
+            sources=[a.name for a in adapters],
+            mode="celery" if self._celery_app is not None else "local",
+        )
         if self._celery_app is not None:
             return await self._fan_out_searches_celery(
                 adapters=adapters,
@@ -636,16 +877,18 @@ class ResearchOrchestrator:
         ]
         search_outcomes = await asyncio.gather(*tasks)
 
-        flat_results: list[SourceResult] = []
-        errors: list[str] = []
+        fan = FanOut(
+            source_stats={
+                a.name: {"results": 0, "latency_ms": 0, "error": None} for a in adapters
+            }
+        )
         for outcome in search_outcomes:
-            flat_results.extend(outcome["results"])
-            if outcome["error"]:
-                errors.append(f"{outcome['source']}: {outcome['error']}")
+            _merge_outcome(fan, outcome)
+        fan.sources_used = len(fan.results)
+        annotate(results=len(fan.results), errors=len(fan.errors))
+        return fan
 
-        source_counts = dict(_aggregate_source_counts(flat_results))
-        return flat_results, errors, None, source_counts, len(flat_results)
-
+    @traced("celery_chord", inputs=(), output=False)
     async def _fan_out_searches_celery(
         self,
         *,
@@ -653,13 +896,7 @@ class ResearchOrchestrator:
         sub_queries: list[str],
         max_results: int,
         session_id: str,
-    ) -> tuple[
-        list[SourceResult],
-        list[str],
-        list[Chunk] | None,
-        dict[str, int] | None,
-        int | None,
-    ]:
+    ) -> FanOut:
         """Dispatch source fan-out via Celery chord(group(...))(callback)."""
         from celery import chord
 
@@ -683,25 +920,53 @@ class ResearchOrchestrator:
         )
 
         async_result = chord(header)(callback)
+        annotate(header_tasks=len(header), chord_id=getattr(async_result, "id", None))
 
         def _wait():
             # Worst-case includes header tasks + callback; keep a generous bound.
             return async_result.get(timeout=90)
 
-        payload: dict[str, Any] = await asyncio.to_thread(_wait)
+        try:
+            payload: dict[str, Any] = await asyncio.to_thread(_wait)
+        except Exception as exc:
+            # The callback (ingestion) failed or timed out. The search tasks
+            # usually finished: use their results and ingest in-process.
+            outcomes = await asyncio.to_thread(_header_outcomes, async_result)
+            if not outcomes:
+                raise
+            logger.warning(
+                "Celery chord failed (%s: %s); ingesting %d source outcomes in-process",
+                type(exc).__name__,
+                exc,
+                len(outcomes),
+            )
+            annotate(chord_failed=type(exc).__name__)
+            return _fan_out_from_outcomes(adapters, outcomes)
 
-        errors: list[str] = payload.get("errors") or []
-        source_counts = payload.get("source_counts") or {}
+        errors: list[str] = list(payload.get("errors") or [])
+        stats: dict[str, dict[str, Any]] = dict(payload.get("source_stats") or {})
+        if not stats:
+            # Older callback payloads only carried counts.
+            stats = {
+                name: {"results": int(count), "latency_ms": 0, "error": None}
+                for name, count in (payload.get("source_counts") or {}).items()
+            }
         sources_used = int(payload.get("sources_used") or 0)
-        chunks_payload = payload.get("chunks") or []
         chunks: list[Chunk] = []
-        for raw in chunks_payload:
+        for raw in payload.get("chunks") or []:
             try:
                 chunks.append(Chunk(**raw))
             except Exception as exc:
                 errors.append(f"ingestion: invalid_chunk_payload ({exc})")
 
-        return [], errors, chunks, source_counts, sources_used
+        annotate(sources_used=sources_used, chunks=len(chunks), errors=len(errors))
+        return FanOut(
+            results=[],
+            errors=errors,
+            chunks=chunks,
+            source_stats=stats,
+            sources_used=sources_used,
+        )
 
     @staticmethod
     async def _safe_search(
@@ -709,18 +974,101 @@ class ResearchOrchestrator:
         query: str,
         max_results: int,
     ) -> dict[str, Any]:
-        """Execute a single adapter search, catching and logging any exception."""
-        try:
-            results = await adapter.search(query, max_results=max_results)
-            return {"source": adapter.name, "results": results, "error": None}
-        except Exception as exc:
-            logger.error(
-                "Source '%s' failed for query '%s': %s",
-                adapter.name,
-                query,
-                exc,
-            )
-            return {"source": adapter.name, "results": [], "error": str(exc)}
+        """Run one adapter search; never raises.
+
+        Returns ``{"source", "results", "error", "latency_ms"}``.  A
+        :class:`SourceError` (blocked, rate-limited, timed out) becomes its
+        short message; anything else is logged with a stack trace.
+        """
+        started = time.perf_counter()
+        with span(
+            f"search:{adapter.name}",
+            inputs={"query": query, "max_results": max_results},
+        ) as step:
+            try:
+                results = await adapter.search(query, max_results=max_results)
+            except SourceError as exc:
+                step.set_error(exc)
+                logger.warning("Source '%s' failed: %s", adapter.name, exc)
+                error: str | None = str(exc) or "failed"
+                results = []
+            except Exception as exc:
+                step.set_error(exc)
+                logger.exception(
+                    "Source '%s' crashed for query '%s'", adapter.name, query
+                )
+                error = str(exc) or type(exc).__name__
+                results = []
+            else:
+                error = None
+                step.set_attr(results=len(results))
+                step.set_output(titles=[r.title for r in results])
+            return {
+                "source": adapter.name,
+                "results": results,
+                "error": error,
+                "latency_ms": int((time.perf_counter() - started) * 1000),
+            }
+
+
+def _header_outcomes(async_result: Any) -> list[dict[str, Any]] | None:
+    """The search tasks' return values from a chord whose callback failed."""
+    parent = getattr(async_result, "parent", None)
+    if parent is None:
+        return None
+    try:
+        raw = parent.get(timeout=10, propagate=False)
+    except Exception:
+        logger.exception("Could not read the chord's search results")
+        return None
+    return [o for o in raw or [] if isinstance(o, dict) and "source" in o]
+
+
+def _fan_out_from_outcomes(
+    adapters: list[SourceAdapter], outcomes: list[dict[str, Any]]
+) -> FanOut:
+    """Rebuild a local fan-out (chunks=None: ingest in-process) from the
+    JSON outcomes of ``workers.tasks.search_source``."""
+    fan = FanOut(
+        source_stats={
+            a.name: {"results": 0, "latency_ms": 0, "error": None} for a in adapters
+        }
+    )
+    for out in outcomes:
+        results: list[SourceResult] = []
+        for raw in out.get("results") or []:
+            try:
+                results.append(SourceResult(**raw))
+            except Exception:
+                continue
+        _merge_outcome(
+            fan,
+            {
+                "source": out["source"],
+                "results": results,
+                "error": out.get("error"),
+                "latency_ms": out.get("latency_ms") or 0,
+            },
+        )
+    fan.sources_used = len(fan.results)
+    return fan
+
+
+def _merge_outcome(fan: FanOut, outcome: dict[str, Any]) -> None:
+    """Fold one ``_safe_search`` outcome into the fan-out totals.  Sub-queries
+    of a source run concurrently, so its latency is the slowest one."""
+    name = outcome["source"]
+    st = fan.source_stats.setdefault(
+        name, {"results": 0, "latency_ms": 0, "error": None}
+    )
+    fan.results.extend(outcome["results"])
+    st["results"] += len(outcome["results"])
+    st["latency_ms"] = max(st["latency_ms"], int(outcome.get("latency_ms") or 0))
+    if outcome["error"]:
+        st["error"] = st["error"] or outcome["error"]
+        message = f"{name}: {outcome['error']}"
+        if message not in fan.errors:
+            fan.errors.append(message)
 
 
 def _aggregate_source_counts(results: list[SourceResult]) -> list[tuple[str, int]]:

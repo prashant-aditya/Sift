@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any
 
 from app.cache.redis_cache import ResearchCache
@@ -13,33 +14,25 @@ from app.core.synthesizer import Synthesizer
 from app.db.vector_store import VectorStore
 from app.ingestion.embedder import EmbeddingGenerator
 from app.ingestion.pipeline import IngestionPipeline
+from app.observability import annotate, set_summary, span
 from app.resilience.circuit_breaker import CircuitBreaker, CircuitOpenError
 from app.resilience.rate_limiter import TokenBucketRateLimiter
 from app.resilience.retry import RetryError, with_retry
 from app.retrieval.dense import DenseRetriever
 from app.retrieval.hybrid_retriever import HybridRetriever
-from app.sources.base import SourceResult
-from app.sources.arxiv import ArxivAdapter
-from app.sources.duckduckgo import DuckDuckGoAdapter
-from app.sources.hackernews import HackerNewsAdapter
-from app.sources.reddit import RedditAdapter
+from app.sources.base import SourceError, SourceResult
+from app.sources.plugin_loader import build_source_registry, source_rate_limits
 from app.sources.registry import SourceRegistry
-from app.sources.wikipedia import WikipediaAdapter
 from redis.asyncio import Redis
 from workers.celery_app import celery_app
-from celery.exceptions import Retry
+from celery.exceptions import Retry, SoftTimeLimitExceeded
 
 logger = logging.getLogger(__name__)
 
 
 def _build_source_registry() -> SourceRegistry:
-    registry = SourceRegistry()
-    registry.register(DuckDuckGoAdapter())
-    registry.register(WikipediaAdapter())
-    registry.register(HackerNewsAdapter())
-    registry.register(ArxivAdapter())
-    registry.register(RedditAdapter())
-    return registry
+    # Same sources as the API: built-ins plus plugins/.
+    return build_source_registry()
 
 
 def _run_async(coro):
@@ -47,11 +40,15 @@ def _run_async(coro):
     return asyncio.run(coro)
 
 
+# One task searches every sub-query of a source in turn, so it needs more than
+# the global 15 s.  It stays well inside the orchestrator's 90 s chord wait.
 @celery_app.task(
     name="workers.tasks.search_source",
     bind=True,
     max_retries=2,
     default_retry_delay=2,
+    soft_time_limit=40,
+    time_limit=50,
 )
 def search_source(  # type: ignore[no-untyped-def]
     self,
@@ -63,17 +60,29 @@ def search_source(  # type: ignore[no-untyped-def]
     """Search a single source adapter with all sub-queries.
 
     Returns a JSON-serializable dict:
-      { "source": str, "results": list[dict], "error": str|None }
+      { "source": str, "results": list[dict], "error": str|None,
+        "latency_ms": int }
+
+    A :class:`SourceError` (blocked, rate-limited, timed out) is reported
+    as ``error`` and stops the remaining sub-queries; it is not retried.
+    Hitting the soft time limit returns the results found so far.
     """
+    started = time.perf_counter()
+    # Filled as sub-queries finish, so a time-out keeps partial results.
+    flat: list[SourceResult] = []
     try:
         settings = get_settings()
         registry = _build_source_registry()
         adapter = registry.get(source_name)
         if adapter is None or not adapter.is_available():
+            reason = (
+                adapter.unavailable_reason() if adapter is not None else None
+            ) or ("unknown source" if adapter is None else "not available")
             return {
                 "source": source_name,
                 "results": [],
-                "error": "source_not_available",
+                "error": reason,
+                "latency_ms": 0,
             }
 
         async def _run() -> tuple[list[SourceResult], str | None]:
@@ -86,7 +95,9 @@ def search_source(  # type: ignore[no-untyped-def]
                 # If Redis isn't reachable (e.g., local unit tests), fail open.
                 await redis.ping()
                 circuit_breaker = CircuitBreaker(source_name, redis)
-                rate_limiter = TokenBucketRateLimiter(redis)
+                rate_limiter = TokenBucketRateLimiter(
+                    redis, limits=source_rate_limits(registry)
+                )
             except Exception:
                 if redis is not None:
                     try:
@@ -106,18 +117,32 @@ def search_source(  # type: ignore[no-untyped-def]
                         raise TimeoutError("rate_limiter_timeout")
                     return await adapter.search(q, max_results=max_results)
 
-            flat: list[SourceResult] = []
             error: str | None = None
+            annotate(
+                source=source_name,
+                resilience="redis" if circuit_breaker is not None else "none",
+            )
             for q in sub_queries:
                 try:
-                    flat.extend(await _search_once(q))
+                    with span(
+                        f"search:{source_name}",
+                        inputs={"query": q, "max_results": max_results},
+                    ) as step:
+                        found = await _search_once(q)
+                        step.set_attr(results=len(found))
+                        step.set_output(titles=[r.title for r in found])
+                    flat.extend(found)
                 except CircuitOpenError as exc:
                     logger.warning(
                         "circuit open source=%s retry_after=%ss",
                         source_name,
                         exc.retry_after_seconds,
                     )
-                    error = "circuit_open"
+                    error = "paused after repeated failures"
+                    break
+                except SourceError as exc:
+                    logger.warning("source failed source=%s err=%s", source_name, exc)
+                    error = str(exc) or "failed"
                     break
                 except RetryError as exc:
                     logger.warning(
@@ -135,9 +160,25 @@ def search_source(  # type: ignore[no-untyped-def]
             return flat, error
 
         all_results, error = _run_async(_run())
+        set_summary(source=source_name, results=len(all_results), error=error)
 
         payload = [r.model_dump() for r in all_results]
-        return {"source": source_name, "results": payload, "error": error}
+        return {
+            "source": source_name,
+            "results": payload,
+            "error": error,
+            "latency_ms": int((time.perf_counter() - started) * 1000),
+        }
+    except SoftTimeLimitExceeded:
+        logger.warning(
+            "search_source timed out source=%s partial=%d", source_name, len(flat)
+        )
+        return {
+            "source": source_name,
+            "results": [r.model_dump() for r in flat],
+            "error": "timed out" + (" (partial results)" if flat else ""),
+            "latency_ms": int((time.perf_counter() - started) * 1000),
+        }
     except Exception as exc:
         logger.exception("search_source failed source=%s", source_name)
         try:
@@ -147,7 +188,12 @@ def search_source(  # type: ignore[no-untyped-def]
         except Exception:
             # On final failure Celery raises; return a structured error for safety
             # (not typically reached when retries are exhausted).
-            return {"source": source_name, "results": [], "error": str(exc)}
+            return {
+                "source": source_name,
+                "results": [],
+                "error": str(exc) or type(exc).__name__,
+                "latency_ms": int((time.perf_counter() - started) * 1000),
+            }
 
 
 @celery_app.task(name="workers.tasks.refresh_research")
@@ -191,13 +237,19 @@ def refresh_research(  # type: ignore[no-untyped-def]
         flat: list[SourceResult] = []
         for adapter in adapters:
             for sq in sub_queries:
-                try:
-                    results = await adapter.search(sq, max_results=5)
-                    flat.extend(results)
-                except Exception:
-                    logger.exception(
-                        "refresh_research search failed source=%s", adapter.name
-                    )
+                with span(
+                    f"search:{adapter.name}", inputs={"query": sq, "max_results": 5}
+                ) as step:
+                    try:
+                        results = await adapter.search(sq, max_results=5)
+                        step.set_attr(results=len(results))
+                        flat.extend(results)
+                    except Exception as exc:
+                        step.set_error(exc)
+                        logger.exception(
+                            "refresh_research search failed source=%s", adapter.name
+                        )
+        set_summary(sources_used=len(flat), sub_queries=len(sub_queries))
 
         if not flat:
             await cache.set_research(
@@ -215,7 +267,8 @@ def refresh_research(  # type: ignore[no-untyped-def]
         # Store to a deterministic session collection keyed by query_hash.
         session_id = f"cache_{query_hash[:12]}"
         collection_name = VectorStore.collection_name_for_session(session_id)
-        store.upsert_chunks(collection_name, chunks)
+        with span("vector_store.upsert", collection=collection_name) as upsert:
+            upsert.set_attr(upserted=store.upsert_chunks(collection_name, chunks))
 
         relevant = await retriever.retrieve(
             query=query, session_id=session_id, chunks=chunks, top_k=15
@@ -252,3 +305,50 @@ def refresh_research(  # type: ignore[no-untyped-def]
         return {"ok": True, "sources_used": len(flat)}
 
     return _run_async(_run())
+
+
+@celery_app.task(
+    name="workers.tasks.extract_knowledge",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=5,
+    soft_time_limit=60,
+    time_limit=90,
+)
+def extract_knowledge(  # type: ignore[no-untyped-def]
+    self,
+    *,
+    user_id: str,
+    session_id: str,
+    query: str,
+    answer: str,
+) -> dict[str, Any]:
+    """Extract entities/relationships from one answer into the user's graph.
+
+    LLM or database errors are retried; malformed model output just yields
+    an empty update.
+    """
+    from app.db.session import create_engine, create_sessionmaker
+    from app.knowledge.entities import EntityExtractor
+    from app.knowledge.graph import KnowledgeGraph
+    from app.knowledge.updater import KnowledgeUpdater
+
+    annotate(session_id=session_id)
+
+    async def _run() -> dict[str, Any]:
+        engine = create_engine(get_settings())
+        try:
+            updater = KnowledgeUpdater(
+                EntityExtractor(), KnowledgeGraph(create_sessionmaker(engine))
+            )
+            return await updater.process_turn(
+                user_id=user_id, session_id=session_id, query=query, answer=answer
+            )
+        finally:
+            await engine.dispose()
+
+    try:
+        return _run_async(_run())
+    except Exception as exc:
+        logger.exception("extract_knowledge failed session=%s", session_id)
+        raise self.retry(exc=exc)

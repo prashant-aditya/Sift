@@ -14,6 +14,9 @@ feedparser==6.0.12
 chromadb==1.5.2
 google-genai==1.47.0
 ddgs==9.8.0
+# ddgs 9.8 crashes with primp 2.x ("Invalid impersonate"); keep primp on 0.15.
+primp==0.15.0
+PyYAML==6.0.5
 beautifulsoup4==4.13.3
 readability-lxml==0.8.1
 lxml_html_clean==0.4.1
@@ -21,7 +24,7 @@ tiktoken==0.9.0
 sentence-transformers==4.1.0
 datasketch==1.9.0
 celery[redis]==5.5.3
-redis==6.4.0
+redis==5.2.1
 cachetools==5.5.2
 PyJWT==2.10.1
 structlog==25.5.0

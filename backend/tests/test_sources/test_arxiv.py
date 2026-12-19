@@ -5,6 +5,7 @@ import pytest
 import respx
 
 from app.sources.arxiv import ArxivAdapter, _ARXIV_API
+from app.sources.base import SourceError
 
 
 @pytest.fixture
@@ -112,9 +113,27 @@ class TestArxivEmptyAndErrors:
         assert await adapter.search("x") == []
 
     @respx.mock
-    async def test_timeout_returns_empty(self, adapter: ArxivAdapter):
+    async def test_timeout_raises_source_error(self, adapter: ArxivAdapter):
         respx.get(_ARXIV_API).mock(side_effect=httpx.ReadTimeout("timed out"))
-        assert await adapter.search("x") == []
+        with pytest.raises(SourceError, match="timed out"):
+            await adapter.search("x")
+
+    @respx.mock
+    async def test_server_error_raises_source_error(self, adapter: ArxivAdapter):
+        respx.get(_ARXIV_API).mock(return_value=httpx.Response(503))
+        with pytest.raises(SourceError, match=r"unavailable \(HTTP 503\)"):
+            await adapter.search("x")
+
+    @respx.mock
+    async def test_sends_configured_user_agent(
+        self, adapter: ArxivAdapter, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("SOURCE_USER_AGENT", "TestAgent/1.0")
+        route = respx.get(_ARXIV_API).mock(
+            return_value=httpx.Response(200, text=_feed([]))
+        )
+        await adapter.search("x")
+        assert route.calls[0].request.headers["User-Agent"] == "TestAgent/1.0"
 
     @respx.mock
     async def test_429_retries_then_succeeds(
@@ -128,3 +147,33 @@ class TestArxivEmptyAndErrors:
             ]
         )
         assert await adapter.search("x") == []
+
+    @respx.mock
+    @pytest.mark.parametrize("retry_after", ["30", "Wed, 21 Oct 2026 07:28:00 GMT"])
+    async def test_429_with_long_or_dated_retry_after_fails_fast(
+        self, adapter: ArxivAdapter, retry_after: str, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr("app.sources.arxiv._ARXIV_MIN_INTERVAL_SECONDS", 0.0)
+        route = respx.get(_ARXIV_API).mock(
+            return_value=httpx.Response(429, headers={"Retry-After": retry_after})
+        )
+        with pytest.raises(SourceError, match="rate limited"):
+            await adapter.search("x")
+        assert route.call_count == 1  # no sleep-and-retry for long waits
+
+    @respx.mock
+    async def test_429_twice_reports_rate_limited(
+        self, adapter: ArxivAdapter, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr("app.sources.arxiv._ARXIV_MIN_INTERVAL_SECONDS", 0.0)
+        route = respx.get(_ARXIV_API).mock(
+            return_value=httpx.Response(429, headers={"Retry-After": "1"})
+        )
+        monkeypatch.setattr("app.sources.arxiv.sleep", _no_sleep)
+        with pytest.raises(SourceError, match="rate limited"):
+            await adapter.search("x")
+        assert route.call_count == 2
+
+
+async def _no_sleep(_seconds: float) -> None:
+    return None

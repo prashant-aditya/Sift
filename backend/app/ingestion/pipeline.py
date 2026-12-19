@@ -8,6 +8,7 @@ from typing import Optional
 from app.ingestion.chunker import Chunk, TextChunker
 from app.ingestion.embedder import EmbeddingGenerator
 from app.ingestion.extractors import ContentExtractor
+from app.observability import annotate, traced
 from app.retrieval.deduplication import DedupItem, MinHashDeduplicator
 from app.sources.base import SourceResult
 
@@ -45,6 +46,7 @@ class IngestionPipeline:
                 logger.warning("Deduplication disabled (datasketch not installed)")
                 self._deduplicator = None
 
+    @traced("ingest", inputs=(), output=False)
     async def process(self, source_results: list[SourceResult]) -> list[Chunk]:
         """Run the full extract -> chunk -> embed pipeline."""
         if not source_results:
@@ -58,6 +60,7 @@ class IngestionPipeline:
                 continue
             extracted.append((result, text))
 
+        annotate(results_in=len(source_results), extracted=len(extracted))
         if not extracted:
             logger.info(
                 "No extractable documents from %d source results", len(source_results)
@@ -78,6 +81,7 @@ class IngestionPipeline:
                 if (not kept_urls) or (result.url in kept_urls)
             ]
 
+        annotate(deduped=len(deduped_docs))
         all_chunks: list[Chunk] = []
         for result, text in deduped_docs:
             chunks = self._chunker.chunk(
@@ -100,6 +104,7 @@ class IngestionPipeline:
             len(all_chunks),
             len(source_results),
         )
+        annotate(chunks=len(all_chunks))
         texts = [c.text for c in all_chunks]
         embeddings = await self._embedder.embed(texts)
 

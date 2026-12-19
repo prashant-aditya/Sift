@@ -14,6 +14,9 @@ class Settings(BaseSettings):
 
     # Supabase Auth (JWT verification)
     supabase_jwt_secret: str = ""
+    # Project URL, e.g. https://<ref>.supabase.co. Lets the API verify tokens
+    # signed with the project's public keys (ES256/RS256).
+    supabase_url: str = ""
 
     # LLM provider selection: "google" (Gemini) or "nvidia" (OpenAI-compatible endpoint).
     llm_provider: str = "google"
@@ -37,10 +40,44 @@ class Settings(BaseSettings):
     chunk_size: int = 512
     chunk_overlap: int = 64
 
+    # User-Agent for public source APIs. Wikimedia rejects generic or
+    # placeholder agents; operators should add contact details, e.g.
+    # "SiftResearch/0.2 (https://example.org; ops@example.org)".
+    source_user_agent: str = "SiftResearch/0.2 (self-hosted research assistant)"
+    # Reddit only serves its API to OAuth apps; without these the Reddit
+    # source is listed as unavailable. Create a "script" app at
+    # https://www.reddit.com/prefs/apps.
+    reddit_client_id: str = ""
+    reddit_client_secret: str = ""
+
+    # Base URL of the web app; share links point here.
+    frontend_url: str = "http://localhost:3000"
+    # Directory scanned for custom source plugins at startup; relative paths
+    # are resolved from the backend folder.
+    plugins_dir: str = "plugins"
+    # Extract entities/relationships into the knowledge graph after each
+    # signed-in research turn.
+    knowledge_extraction_enabled: bool = True
+
+    # Time limits for the language model (seconds). A slower model that needs
+    # longer can raise these; the research stream errors instead of hanging.
+    llm_decompose_timeout_s: float = 30.0
+    llm_first_token_timeout_s: float = 60.0
+    llm_stream_idle_timeout_s: float = 30.0
+    llm_request_timeout_s: float = 90.0
+    # Deep-mode agents: the ReAct iteration budget, and how long the
+    # coordinator waits for each specialist agent.
+    agent_max_iterations: int = 8
+    agent_specialist_timeout_s: int = 45
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
+        # .env also holds settings read elsewhere (APP_ENV and the TRACE_*
+        # keys read by app.observability.trace_config), so unknown keys are
+        # ignored instead of failing startup.
+        extra="ignore",
     )
 
 

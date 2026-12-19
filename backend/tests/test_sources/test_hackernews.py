@@ -4,7 +4,13 @@ import httpx
 import pytest
 import respx
 
-from app.sources.hackernews import HackerNewsAdapter, _ITEM_URL, _SEARCH_URL
+from app.sources.base import SourceError
+from app.sources.hackernews import (
+    HackerNewsAdapter,
+    _ITEM_URL,
+    _SEARCH_URL,
+    keywords,
+)
 
 
 @pytest.fixture
@@ -100,11 +106,48 @@ class TestHackerNewsEmptyResults:
 
 class TestHackerNewsTimeout:
     @respx.mock
-    async def test_returns_empty_on_timeout(self, adapter: HackerNewsAdapter):
+    async def test_timeout_raises_source_error(self, adapter: HackerNewsAdapter):
         respx.get(_SEARCH_URL).mock(side_effect=httpx.ReadTimeout("timed out"))
 
-        results = await adapter.search("timeout query")
-        assert results == []
+        with pytest.raises(SourceError, match="timed out"):
+            await adapter.search("timeout query")
+
+    @respx.mock
+    async def test_rate_limit_raises_source_error(self, adapter: HackerNewsAdapter):
+        respx.get(_SEARCH_URL).mock(return_value=httpx.Response(429))
+
+        with pytest.raises(SourceError, match=r"rate limited \(HTTP 429\)"):
+            await adapter.search("q")
+
+
+class TestHackerNewsKeywords:
+    def test_drops_stopwords_and_question_words(self):
+        assert keywords("How does PostgreSQL MVCC handle concurrent updates?") == [
+            "postgresql",
+            "mvcc",
+            "handle",
+            "concurrent",
+            "updates",
+        ]
+
+    def test_keeps_tech_tokens_and_dedupes(self):
+        assert keywords("C++ vs c++ and node.js") == ["c++", "node.js"]
+
+    def test_caps_keyword_count(self):
+        words = " ".join(f"word{i}" for i in range(20))
+        assert len(keywords(words)) == 8
+
+    @respx.mock
+    async def test_multi_word_query_uses_optional_words(
+        self, adapter: HackerNewsAdapter
+    ):
+        route = respx.get(_SEARCH_URL).mock(
+            return_value=httpx.Response(200, json={"hits": []})
+        )
+        await adapter.search("How does PostgreSQL MVCC isolation behave?")
+        params = route.calls[0].request.url.params
+        assert params["query"] == "postgresql mvcc isolation behave"
+        assert params["optionalWords"] == "postgresql mvcc isolation behave"
 
 
 class TestHackerNewsMalformedResponse:

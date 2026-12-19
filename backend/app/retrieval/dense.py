@@ -8,6 +8,7 @@ from typing import Optional
 
 from app.db.vector_store import RetrievedChunk, VectorStore
 from app.ingestion.embedder import EmbeddingGenerator
+from app.observability import annotate, traced
 
 
 @dataclass
@@ -17,6 +18,7 @@ class DenseRetriever:
     vector_store: VectorStore
     embedder: EmbeddingGenerator
 
+    @traced("dense_retrieve", inputs=("top_k",), output=False)
     async def retrieve(
         self,
         *,
@@ -32,10 +34,12 @@ class DenseRetriever:
         if not query_embeddings:
             return []
 
-        return await asyncio.to_thread(
+        hits = await asyncio.to_thread(
             self.vector_store.query_session,
             session_id,
             query_embeddings[0],
             top_k,
             where,
         )
+        annotate(hits=len(hits))
+        return hits

@@ -6,6 +6,9 @@ import os
 
 from celery import Celery
 
+from app.observability import install as install_observability
+from app.observability.celery_hooks import install as install_task_tracing
+
 
 def _env(name: str, default: str) -> str:
     val = os.getenv(name)
@@ -23,9 +26,7 @@ def _redis_url_fallback(default: str) -> str:
 celery_app = Celery(
     "sift",
     broker=_env("CELERY_BROKER_URL", _redis_url_fallback("redis://redis:6379/0")),
-    backend=_env(
-        "CELERY_RESULT_BACKEND", _redis_url_fallback("redis://redis:6379/0")
-    ),
+    backend=_env("CELERY_RESULT_BACKEND", _redis_url_fallback("redis://redis:6379/0")),
     include=["workers.tasks", "workers.callbacks"],
 )
 
@@ -43,5 +44,11 @@ celery_app.conf.update(
         "workers.tasks.search_source": {"queue": "search"},
         "workers.callbacks.process_results": {"queue": "ingestion"},
         "workers.tasks.refresh_research": {"queue": "ingestion"},
+        "workers.tasks.extract_knowledge": {"queue": "ingestion"},
     },
 )
+
+# One trace per task, linked to the request that queued it (dev only), and
+# [<trace_id>] in worker log lines.
+install_task_tracing()
+install_observability()

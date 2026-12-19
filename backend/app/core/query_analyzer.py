@@ -17,7 +17,9 @@ from google import genai
 from google.genai import types
 
 from app.config import get_settings
+from app.core.llm_timeouts import within
 from app.core.prompts import DECOMPOSITION_SYSTEM_PROMPT
+from app.observability import annotate, llm_call, traced
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +58,7 @@ class QueryAnalyzer:
             genai.Client(api_key=self._api_key) if self._provider != "nvidia" else None
         )
 
+    @traced("decompose_query", inputs=("query",))
     async def decompose(self, query: str) -> list[str]:
         """Break *query* into a list of focused sub-queries.
 
@@ -67,22 +70,51 @@ class QueryAnalyzer:
         if not query:
             return []
 
-        if self._provider == "nvidia":
-            raw = await self._decompose_via_nvidia(query)
-        else:
-            response = await self._client.aio.models.generate_content(  # type: ignore[union-attr]
-                model=self._model,
-                contents=query,
-                config=types.GenerateContentConfig(
-                    system_instruction=DECOMPOSITION_SYSTEM_PROMPT,
-                    temperature=DEFAULT_TEMPERATURE,
-                ),
+        try:
+            raw = await within(
+                self._ask_llm(query),
+                seconds=get_settings().llm_decompose_timeout_s,
+                what="Query decomposition",
             )
-            raw = (response.text or "").strip()
+        except Exception as exc:  # noqa: BLE001 - any LLM failure is recoverable here
+            # A slow or failing model shouldn't end the search: the question
+            # as asked is still a good query for every source.
+            logger.warning(
+                "Query decomposition failed (%s: %s); searching the question as asked",
+                type(exc).__name__,
+                exc,
+            )
+            annotate(decompose_fallback=True)
+            return [query]
         logger.debug("QueryAnalyzer raw response: %s", raw)
 
         sub_queries = self._parse_response(raw, original_query=query)
+        annotate(sub_queries=len(sub_queries[:MAX_SUB_QUERIES]))
         return sub_queries[:MAX_SUB_QUERIES]
+
+    async def _ask_llm(self, query: str) -> str:
+        """Raw decomposition reply from the configured provider."""
+        if self._provider == "nvidia":
+            raw = await self._decompose_via_nvidia(query)
+        else:
+            with llm_call(
+                provider="google",
+                model=self._model,
+                role="decompose",
+                system=DECOMPOSITION_SYSTEM_PROMPT,
+                prompt=query,
+                temperature=DEFAULT_TEMPERATURE,
+            ):
+                response = await self._client.aio.models.generate_content(  # type: ignore[union-attr]
+                    model=self._model,
+                    contents=query,
+                    config=types.GenerateContentConfig(
+                        system_instruction=DECOMPOSITION_SYSTEM_PROMPT,
+                        temperature=DEFAULT_TEMPERATURE,
+                    ),
+                )
+            raw = (response.text or "").strip()
+        return raw
 
     async def _decompose_via_nvidia(self, query: str) -> str:
         url = f"{self._nvidia_base_url}/v1/chat/completions"
@@ -97,10 +129,18 @@ class QueryAnalyzer:
             "stream": False,
         }
 
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            resp = await client.post(url, json=payload, headers=headers)
-            resp.raise_for_status()
-            data = resp.json()
+        with llm_call(
+            provider="nvidia",
+            model=self._model,
+            role="decompose",
+            messages=payload["messages"],
+            temperature=DEFAULT_TEMPERATURE,
+        ) as call:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                resp = await client.post(url, json=payload, headers=headers)
+                resp.raise_for_status()
+                data = resp.json()
+            call.record_response(data)
             return (
                 ((data.get("choices") or [{}])[0].get("message") or {})
                 .get("content", "")

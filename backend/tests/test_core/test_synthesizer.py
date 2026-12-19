@@ -301,3 +301,75 @@ class _AsyncStreamIter:
 
 def _make_async_stream(tokens: list[str | None]) -> _AsyncStreamIter:
     return _AsyncStreamIter(tokens)
+
+
+class TestSynthesizerTimeouts:
+    """A model that goes quiet must end the answer with an error, not hang."""
+
+    @staticmethod
+    def _stalling_stream(*, before_stall: list[str]):
+        async def gen():
+            import asyncio
+
+            for text in before_stall:
+                yield MagicMock(text=text)
+            await asyncio.sleep(10)
+            yield MagicMock(text="never")
+
+        return gen()
+
+    @pytest.mark.asyncio
+    async def test_a_model_that_never_starts_times_out(
+        self, sample_chunks, monkeypatch
+    ):
+        from app.core.llm_timeouts import LLMTimeoutError
+
+        monkeypatch.setenv("LLM_FIRST_TOKEN_TIMEOUT_S", "0.05")
+        with patch.dict("os.environ", {"GOOGLE_API_KEY": "test-key"}):
+            synthesizer = Synthesizer(api_key="test-key")
+        synthesizer._client.aio.models.generate_content_stream = AsyncMock(
+            return_value=self._stalling_stream(before_stall=[])
+        )
+
+        with pytest.raises(LLMTimeoutError):
+            async for _ in synthesizer.synthesize("q", sample_chunks):
+                pass
+
+    @pytest.mark.asyncio
+    async def test_a_model_that_stops_midway_times_out_after_its_tokens(
+        self, sample_chunks, monkeypatch
+    ):
+        from app.core.llm_timeouts import LLMTimeoutError
+
+        monkeypatch.setenv("LLM_FIRST_TOKEN_TIMEOUT_S", "1")
+        monkeypatch.setenv("LLM_STREAM_IDLE_TIMEOUT_S", "0.05")
+        with patch.dict("os.environ", {"GOOGLE_API_KEY": "test-key"}):
+            synthesizer = Synthesizer(api_key="test-key")
+        synthesizer._client.aio.models.generate_content_stream = AsyncMock(
+            return_value=self._stalling_stream(before_stall=["Kafka ", "is "])
+        )
+
+        seen: list[str] = []
+        with pytest.raises(LLMTimeoutError):
+            async for token in synthesizer.synthesize("q", sample_chunks):
+                seen.append(token)
+        assert seen == ["Kafka ", "is "]
+
+    @pytest.mark.asyncio
+    async def test_opening_the_stream_can_time_out(self, sample_chunks, monkeypatch):
+        import asyncio
+
+        from app.core.llm_timeouts import LLMTimeoutError
+
+        monkeypatch.setenv("LLM_FIRST_TOKEN_TIMEOUT_S", "0.05")
+        with patch.dict("os.environ", {"GOOGLE_API_KEY": "test-key"}):
+            synthesizer = Synthesizer(api_key="test-key")
+
+        async def never_opens(**_kwargs):
+            await asyncio.sleep(10)
+
+        synthesizer._client.aio.models.generate_content_stream = never_opens
+
+        with pytest.raises(LLMTimeoutError):
+            async for _ in synthesizer.synthesize("q", sample_chunks):
+                pass

@@ -2301,6 +2301,44 @@ Deliverable:            Deliverable:            Deliverable:            Delivera
 
 **Phase Deliverable:** Full knowledge operating system — research, remember, connect, share, export, schedule.
 
+### Implementation notes (Phases 3–4)
+
+Where the build differs from the plan below:
+
+- **LLM provider:** Gemini or NVIDIA (`LLM_PROVIDER`), not Groq. New features call one shared client, `app/core/llm.py` (`LLMClient.generate_json`); a truncated JSON reply keeps its complete items.
+- **Storage types:** `JSON` columns instead of Postgres `ARRAY`, so SQLite works in development. Session ids are UUIDs.
+- **Extra table:** `knowledge_entity_sessions` links entities to the sessions that mentioned them (used for session graphs and entity detail).
+- **Extraction timing:** entity extraction runs after the answer has streamed, as the Celery task `workers.tasks.extract_knowledge` (ingestion queue), so it adds no time to the research response. It only runs for signed-in users; turn it off with `KNOWLEDGE_EXTRACTION_ENABLED=false`.
+- **Migration fix:** `0002_turn_compressed_context` adds a column the model already declared but no migration created; `tests/test_db/test_migrations.py` now checks migrations against the models.
+- **Recall details** (`app/knowledge/memory.py`):
+  - Searches the user's 50 most recently active sessions that aren't archived. A session's age comes from its latest turn.
+  - Drops passages with similarity below 0.2, and keeps one copy of a passage stored under several chunk ids.
+  - The ×1.2 boost applies to passages that name an entity from the query as a whole word (by name or alias).
+  - A turn answered from the shared cache stores no passages of its own, so recall reaches that research through the session that originally ran the search.
+- **Session titles:** a new session is named after its first question (whitespace collapsed, cut at a word to 80 characters); a session the user renamed keeps its name. Each saved turn also updates the session's `updated_at`.
+- **Extra knowledge endpoints:**
+  - `GET /api/v1/knowledge` lists the user's most-mentioned entities.
+  - `GET /api/v1/knowledge/connections?from=&to=` returns up to 5 shortest paths of at most 4 hops (`find_connections`).
+  - `GET /api/v1/knowledge/entities/{name}` returns `{entity, graph, timeline}`; aliases resolve, so `Apache Kafka` finds `kafka`.
+- **Measured speed:**
+  - Tests: graph endpoints answer in under 500 ms with 200 entities, and recall in under 2 s across 20 sessions × 50 passages.
+  - Live dev stack: about 20–40 ms for graph and entity endpoints, and about 80 ms for recall.
+- **Source fixes (Sprint 9):** live testing found 4 of 5 sources returning nothing, with the errors hidden.
+  - Adapters now return `[]` only for "no results" and raise `SourceError` on failure, so each searched source ends with exactly one SSE event: `source_complete {source, results_count, latency_ms}` or `source_error {source, error}` ("rate limited (HTTP 429)", "timed out", …). A requested source that isn't configured gets `source_error` with the reason.
+  - Requests send a neutral User-Agent (`SOURCE_USER_AGENT`); Wikipedia rejected the old one.
+  - Reddit uses app-only OAuth and is listed as unavailable until `REDDIT_CLIENT_ID`/`REDDIT_CLIENT_SECRET` are set; its anonymous JSON API now returns 403.
+  - `primp` is pinned to 0.15 because `ddgs` 9.8 crashes on start with primp 2.x.
+  - Wikipedia, Hacker News and Stack Overflow search on the key terms of long sub-queries (`app/sources/text.py`); full sentences found nothing.
+  - arXiv: 20 s timeout, and a 429 is retried once only when `Retry-After` is 5 s or less; otherwise it is reported straight away instead of stalling the search.
+- **Search reliability:** an unexpected failure ends the stream with `error {message, session_id}` instead of hanging. If the Celery chord callback fails, finished source results are still used (ingested in the API process). `search_source` has a 40/50 s limit and returns partial results when it runs out. The embedding model is cached in the `hf_cache` volume, so re-created containers don't download it again. Turn metrics record per-source results, latency and error.
+- **Plugins:** `plugins/<name>/config.yaml` (validated by `PluginConfig` in `app/sources/plugin.py`) is enough for a JSON API; an optional `__init__.py` can subclass `SourcePlugin` and override `build_params`/`parse_item`/`search`. Broken plugins, and plugins whose name clashes with a built-in, are skipped with a warning. Plugin rate limits join the shared token-bucket limiter. Requires `PyYAML`. Guide: `docs/custom-source-plugins.md`; example: `plugins/stackoverflow/` (`SO_API_KEY` optional).
+- **`GET /api/v1/sources`** is public and returns `[{name, display_name, description, kind: builtin|plugin, available, unavailable_reason}]`, built-ins first.
+- **Export** (`app/knowledge/export.py`, `app/api/routes/export.py`):
+  - `GET /api/v1/sessions/{id}/export?format=markdown|json` (owner only; 404 otherwise) and `GET /api/v1/knowledge/export?format=obsidian|json` (archived sessions excluded, up to 5,000 entities).
+  - JSON exports are versioned: `sift.session.v1` and `sift.knowledge.v1`.
+  - The Obsidian ZIP has a `Sift Knowledge/` folder with an index note, `Entities/` notes (YAML frontmatter, outgoing and incoming relationships, sessions) and `Sessions/` notes. Every `[[wikilink]]` points to a note in the ZIP; links to entities or sessions that weren't exported are dropped. Checked live: 54 notes, 53 distinct links, none broken.
+  - Filenames are made safe for Windows, macOS and Obsidian; `Content-Disposition` carries both an ASCII and a UTF-8 name.
+
 ---
 
 ### Sprint 7 — Entity Extraction + KG Foundation (Week 7)
@@ -2309,18 +2347,18 @@ Deliverable:            Deliverable:            Deliverable:            Delivera
 
 **Owner:** Backend Engineer | **Files:** `knowledge/entities.py` | **Duration:** 3 days
 
-- [ ] **CP-3.1.1** Implement `EntityExtractor` using Groq LLM:
+- [x] **CP-3.1.1** Implement `EntityExtractor` using Groq LLM:
   - Entity types: technology, concept, organization, person, protocol, algorithm, library, service, pattern
   - Relationship types: compared_with, depends_on, implements, alternative_to, part_of, used_by, supersedes, extends, conflicts_with
   - Output: JSON with `entities[]` and `relationships[]` arrays
-- [ ] **CP-3.1.2** Define `Entity` and `Relationship` Pydantic models with all fields
-- [ ] **CP-3.1.3** Entity normalization pipeline:
+- [x] **CP-3.1.2** Define `Entity` and `Relationship` Pydantic models with all fields
+- [x] **CP-3.1.3** Entity normalization pipeline:
   - Lowercase all names
   - Resolve aliases ("Apache Kafka" → "kafka", "K8s" → "kubernetes")
   - Merge duplicates across sessions
   - Increment `mention_count` on re-encounter
-- [ ] **CP-3.1.4** Integrate into orchestrator: run entity extraction on every synthesized answer
-- [ ] **CP-3.1.5** Write tests: extraction from sample answer, alias resolution, deduplication, malformed LLM JSON
+- [x] **CP-3.1.4** Integrate into orchestrator: run entity extraction on every synthesized answer
+- [x] **CP-3.1.5** Write tests: extraction from sample answer, alias resolution, deduplication, malformed LLM JSON
 
 **Checkpoint Review:**
 - Entities and relationships extracted from every research synthesis
@@ -2333,17 +2371,17 @@ Deliverable:            Deliverable:            Deliverable:            Delivera
 
 **Owner:** Backend Engineer | **Files:** `knowledge/graph.py`, `db/models.py` (extend) | **Duration:** 2 days
 
-- [ ] **CP-3.2.1** Add SQLAlchemy models: `KnowledgeEntity` (with unique constraint on user_id + name), `KnowledgeRelationship`
-- [ ] **CP-3.2.2** Generate Alembic migration for new tables
-- [ ] **CP-3.2.3** Implement `KnowledgeGraph` service:
+- [x] **CP-3.2.1** Add SQLAlchemy models: `KnowledgeEntity` (with unique constraint on user_id + name), `KnowledgeRelationship`
+- [x] **CP-3.2.2** Generate Alembic migration for new tables
+- [x] **CP-3.2.3** Implement `KnowledgeGraph` service:
   - `add_entities()` — upsert (create or increment mention_count + update last_seen)
   - `add_relationships()` — resolve entity names to IDs, insert
   - `get_entity_graph()` — entity + 1-hop connections
   - `get_session_graph()` — all entities/relationships from a session
   - `get_full_graph()` — user's complete knowledge graph
   - `search_entities()` — full-text search on names, aliases, descriptions
-- [ ] **CP-3.2.4** Integrate graph updates into orchestrator post-synthesis
-- [ ] **CP-3.2.5** Write tests: CRUD operations, deduplication, graph traversal queries
+- [x] **CP-3.2.4** Integrate graph updates into orchestrator post-synthesis
+- [x] **CP-3.2.5** Write tests: CRUD operations, deduplication, graph traversal queries
 
 **Checkpoint Review:**
 - Entities and relationships stored in PostgreSQL
@@ -2368,16 +2406,16 @@ Deliverable:            Deliverable:            Deliverable:            Delivera
 
 **Owner:** Backend Lead | **Files:** `knowledge/memory.py`, `api/routes/knowledge.py` | **Duration:** 3 days
 
-- [ ] **CP-3.3.1** Implement `KnowledgeMemory` service:
+- [x] **CP-3.3.1** Implement `KnowledgeMemory` service:
   - `recall(user_id, query)` — embed query → search ALL user's session collections in ChromaDB → search KG entities → combine with graph-connected chunk boost → apply temporal weighting
   - `find_connections(user_id, entity_a, entity_b)` — graph shortest-path between entities
   - `get_timeline(user_id, entity)` — chronological view of research on an entity
-- [ ] **CP-3.3.2** Implement temporal weighting: `score *= exp(-0.01 * days_since_research)`, override with `?recency=off`
-- [ ] **CP-3.3.3** Implement API endpoints:
+- [x] **CP-3.3.2** Implement temporal weighting: `score *= exp(-0.01 * days_since_research)`, override with `?recency=off`
+- [x] **CP-3.3.3** Implement API endpoints:
   - `GET /api/v1/knowledge/search?q={query}&limit=10` — search persistent knowledge base
   - `GET /api/v1/knowledge/recall?q={query}&limit=10&recency=on` — cross-session recall
   - `GET /api/v1/sessions/{id}/graph` — knowledge graph for a session
-- [ ] **CP-3.3.4** Write tests: recall finds past session chunks, temporal weighting boosts recent, connection path finding
+- [x] **CP-3.3.4** Write tests: recall finds past session chunks, temporal weighting boosts recent, connection path finding
 
 **Checkpoint Review:**
 - "What did I research about X?" returns relevant findings from past sessions
@@ -2390,9 +2428,9 @@ Deliverable:            Deliverable:            Deliverable:            Delivera
 
 **Owner:** Backend Engineer | **Duration:** 2 days
 
-- [ ] **CP-3.4.1** `GET /api/v1/sessions/{id}/graph` — session knowledge graph (nodes + edges)
-- [ ] **CP-3.4.2** `GET /api/v1/knowledge/graph` — full user knowledge graph
-- [ ] **CP-3.4.3** `GET /api/v1/knowledge/entities/{name}` — entity detail + neighborhood
+- [x] **CP-3.4.1** `GET /api/v1/sessions/{id}/graph` — session knowledge graph (nodes + edges)
+- [x] **CP-3.4.2** `GET /api/v1/knowledge/graph` — full user knowledge graph
+- [x] **CP-3.4.3** `GET /api/v1/knowledge/entities/{name}` — entity detail + neighborhood
 
 **Checkpoint Review:**
 - Graph endpoints return properly structured node/edge JSON
@@ -2416,11 +2454,11 @@ Deliverable:            Deliverable:            Deliverable:            Delivera
 
 **Owner:** Backend Engineer | **Files:** `sources/base.py` (extend), `sources/registry.py` (extend) | **Duration:** 2 days
 
-- [ ] **CP-3.5.1** Define `SourcePlugin` class extending `SourceAdapter` with `from_config()` factory
-- [ ] **CP-3.5.2** Define plugin `config.yaml` schema: name, display_name, description, base_url, rate_limit, auth
-- [ ] **CP-3.5.3** Implement plugin auto-discovery: scan `plugins/` directory on startup, register valid plugins
-- [ ] **CP-3.5.4** API endpoint: `GET /api/v1/sources` lists all available sources (built-in + plugins)
-- [ ] **CP-3.5.5** Write documentation: "Creating a Custom Source Plugin" guide with Stack Overflow example
+- [x] **CP-3.5.1** Define `SourcePlugin` class extending `SourceAdapter` with `from_config()` factory
+- [x] **CP-3.5.2** Define plugin `config.yaml` schema: name, display_name, description, base_url, rate_limit, auth
+- [x] **CP-3.5.3** Implement plugin auto-discovery: scan `plugins/` directory on startup, register valid plugins
+- [x] **CP-3.5.4** API endpoint: `GET /api/v1/sources` lists all available sources (built-in + plugins)
+- [x] **CP-3.5.5** Write documentation: "Creating a Custom Source Plugin" guide with Stack Overflow example
 
 **Checkpoint Review:**
 - New sources added by dropping a plugin folder — no core code changes
@@ -2432,15 +2470,15 @@ Deliverable:            Deliverable:            Deliverable:            Delivera
 
 **Owner:** Backend Engineer | **Files:** `api/routes/export.py` | **Duration:** 2 days
 
-- [ ] **CP-3.6.1** Implement Markdown export: session as structured `.md` with queries, answers, citations
-- [ ] **CP-3.6.2** Implement JSON export: raw data export of session + turns + citations
-- [ ] **CP-3.6.3** Implement Obsidian vault export:
+- [x] **CP-3.6.1** Implement Markdown export: session as structured `.md` with queries, answers, citations
+- [x] **CP-3.6.2** Implement JSON export: raw data export of session + turns + citations
+- [x] **CP-3.6.3** Implement Obsidian vault export:
   - Each entity = a note (`.md`), relationships = `[[wikilinks]]`, sessions = notes with backlinks
   - Return as ZIP file
-- [ ] **CP-3.6.4** API endpoints:
+- [x] **CP-3.6.4** API endpoints:
   - `GET /api/v1/sessions/{id}/export?format=markdown`
   - `GET /api/v1/knowledge/export?format=obsidian` (ZIP)
-- [ ] **CP-3.6.5** Write tests: each format produces valid output, Obsidian vault opens correctly
+- [x] **CP-3.6.5** Write tests: each format produces valid output, Obsidian vault opens correctly
 
 **Checkpoint Review:**
 - Sessions exportable as Markdown, JSON, and Obsidian format

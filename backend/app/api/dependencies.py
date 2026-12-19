@@ -5,14 +5,13 @@ from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from typing import Optional
 
-import jwt
 from fastapi import Depends, Header, HTTPException, Request, status
-from jwt import ExpiredSignatureError, InvalidTokenError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.config import get_settings
+from app.api.tokens import decode_supabase_token
 from app.db.models import User
+from app.observability import annotate_trace
 
 
 def _require_sessionmaker(request: Request) -> async_sessionmaker[AsyncSession]:
@@ -85,25 +84,14 @@ async def get_current_user(
     if token is None:
         raise _unauthorized()
 
-    settings = get_settings()
-    secret = (settings.supabase_jwt_secret or "").strip()
-    if not secret:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Supabase auth not configured",
-        )
-
-    try:
-        payload = jwt.decode(token, secret, algorithms=["HS256"])
-    except ExpiredSignatureError as exc:
-        raise _unauthorized("Token expired") from exc
-    except InvalidTokenError as exc:
-        raise _unauthorized("Invalid token") from exc
+    payload = await decode_supabase_token(token)
 
     sub = payload.get("sub")
-    return await _get_or_create_user(
+    user = await _get_or_create_user(
         db=db, external_id=str(sub) if sub is not None else ""
     )
+    annotate_trace(user_id=str(user.id))
+    return user
 
 
 async def get_optional_user(
@@ -117,22 +105,11 @@ async def get_optional_user(
     # Only require DB when a token is actually provided.
     sm = _require_sessionmaker(request)
     async with sm() as db:
-        settings = get_settings()
-        secret = (settings.supabase_jwt_secret or "").strip()
-        if not secret:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Supabase auth not configured",
-            )
-
-        try:
-            payload = jwt.decode(token, secret, algorithms=["HS256"])
-        except ExpiredSignatureError as exc:
-            raise _unauthorized("Token expired") from exc
-        except InvalidTokenError as exc:
-            raise _unauthorized("Invalid token") from exc
+        payload = await decode_supabase_token(token)
 
         sub = payload.get("sub")
-        return await _get_or_create_user(
+        user = await _get_or_create_user(
             db=db, external_id=str(sub) if sub is not None else ""
         )
+        annotate_trace(user_id=str(user.id))
+        return user

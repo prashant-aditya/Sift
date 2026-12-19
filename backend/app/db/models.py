@@ -5,13 +5,41 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Index, String, Text
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy import Uuid as SAUuid
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+DEFAULT_SESSION_NAME = "Untitled session"
+_SESSION_TITLE_MAX = 80
+
+
+def session_title_from_query(query: str) -> str:
+    """A session title from its first question: whitespace collapsed,
+    cut at a word boundary to 80 characters."""
+    text = " ".join(str(query or "").split())
+    if not text:
+        return DEFAULT_SESSION_NAME
+    if len(text) <= _SESSION_TITLE_MAX:
+        return text
+    cut = text[: _SESSION_TITLE_MAX - 1]
+    if " " in cut[40:]:
+        cut = cut[: cut.rindex(" ")]
+    return cut.rstrip(" ,;:-") + "\u2026"
 
 
 class Base(DeclarativeBase):
@@ -49,7 +77,7 @@ class ResearchSession(Base, TimestampMixin):
     )
 
     name: Mapped[str] = mapped_column(
-        String(255), default="Untitled session", nullable=False
+        String(255), default=DEFAULT_SESSION_NAME, nullable=False
     )
     status: Mapped[str] = mapped_column(
         String(32), default="active", index=True, nullable=False
@@ -104,4 +132,95 @@ class SourceCache(Base, TimestampMixin):
 
     __table_args__ = (
         Index("ux_source_cache_query_source", "query_hash", "source_name", unique=True),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Knowledge graph (Phase 3)
+# ---------------------------------------------------------------------------
+
+
+class KnowledgeEntity(Base, TimestampMixin):
+    """A named thing in one user's knowledge graph (``name`` is normalized)."""
+
+    __tablename__ = "knowledge_entities"
+
+    id: Mapped[SAUuid] = mapped_column(SAUuid(as_uuid=True), primary_key=True)
+    user_id: Mapped[SAUuid] = mapped_column(
+        SAUuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    type: Mapped[str] = mapped_column(String(32), default="concept", nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # JSON rather than Postgres ARRAY so SQLite works in development.
+    aliases: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    mention_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    first_seen: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+    last_seen: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "name", name="ux_knowledge_entities_user_name"),
+    )
+
+
+class KnowledgeRelationship(Base, TimestampMixin):
+    """A typed edge between two entities, recorded per research session."""
+
+    __tablename__ = "knowledge_relationships"
+
+    id: Mapped[SAUuid] = mapped_column(SAUuid(as_uuid=True), primary_key=True)
+    user_id: Mapped[SAUuid] = mapped_column(
+        SAUuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    source_entity_id: Mapped[SAUuid] = mapped_column(
+        SAUuid(as_uuid=True),
+        ForeignKey("knowledge_entities.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    target_entity_id: Mapped[SAUuid] = mapped_column(
+        SAUuid(as_uuid=True),
+        ForeignKey("knowledge_entities.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    type: Mapped[str] = mapped_column(String(32), nullable=False)
+    context: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    session_id: Mapped[SAUuid] = mapped_column(
+        SAUuid(as_uuid=True),
+        ForeignKey("research_sessions.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    confidence: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
+
+
+class KnowledgeEntitySession(Base):
+    """Which research sessions mentioned an entity (for session graphs)."""
+
+    __tablename__ = "knowledge_entity_sessions"
+
+    entity_id: Mapped[SAUuid] = mapped_column(
+        SAUuid(as_uuid=True),
+        ForeignKey("knowledge_entities.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    session_id: Mapped[SAUuid] = mapped_column(
+        SAUuid(as_uuid=True),
+        ForeignKey("research_sessions.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
     )

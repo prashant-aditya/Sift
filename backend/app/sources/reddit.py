@@ -7,16 +7,56 @@ from typing import Optional
 
 import httpx
 
-from app.sources.base import SourceAdapter, SourceResult
+from app.config import get_settings
+from app.sources.base import (
+    SourceAdapter,
+    SourceError,
+    SourceResult,
+    http_error_message,
+    source_headers,
+)
 
 logger = logging.getLogger(__name__)
 
-_REDDIT_SEARCH = "https://www.reddit.com/search.json"
-_REDDIT_HEADERS = {
-    # Reddit requires a descriptive UA; anonymous requests can be rate-limited.
-    "User-Agent": "SiftResearchEngine/0.1 (contact@example.com)",
-    "Accept": "application/json",
-}
+# Reddit blocks unauthenticated API calls (HTTP 403), so the adapter uses an
+# app-only OAuth token (client-credentials grant).
+_TOKEN_URL = "https://www.reddit.com/api/v1/access_token"
+_API_BASE = "https://oauth.reddit.com"
+_REDDIT_SEARCH = f"{_API_BASE}/search"
+_token_lock = Lock()
+_token: dict[str, object] = {"value": None, "expires_at": 0.0, "client": None}
+
+
+async def _access_token(client: httpx.AsyncClient) -> str:
+    """A cached app-only OAuth token, refreshed a minute before expiry."""
+    settings = get_settings()
+    client_id = settings.reddit_client_id
+    async with _token_lock:
+        if (
+            _token["value"]
+            and _token["client"] == client_id
+            and time.time() < float(_token["expires_at"])  # type: ignore[arg-type]
+        ):
+            return str(_token["value"])
+        resp = await client.post(
+            _TOKEN_URL,
+            data={"grant_type": "client_credentials"},
+            auth=(client_id, settings.reddit_client_secret),
+        )
+        if resp.status_code in (400, 401, 403):
+            raise SourceError("authentication failed (check REDDIT_CLIENT_ID/SECRET)")
+        resp.raise_for_status()
+        body = resp.json()
+        value = body.get("access_token")
+        if not value:
+            raise SourceError("authentication failed")
+        _token.update(
+            value=value,
+            client=client_id,
+            expires_at=time.time() + float(body.get("expires_in") or 3600) - 60,
+        )
+        return str(value)
+
 
 _TARGET_SUBREDDITS = [
     "programming",
@@ -50,7 +90,7 @@ def _comments_url(permalink: str) -> str:
     if not permalink:
         return ""
     path = permalink if permalink.startswith("/") else f"/{permalink}"
-    return f"https://www.reddit.com{path}.json"
+    return f"{_API_BASE}{path.rstrip('/')}"
 
 
 def _extract_top_comments(payload: object, max_comments: int = 5) -> list[str]:
@@ -81,27 +121,40 @@ def _extract_top_comments(payload: object, max_comments: int = 5) -> list[str]:
 
 
 class RedditAdapter(SourceAdapter):
-    """Searches Reddit posts via the public JSON endpoint (no auth).
+    """Searches Reddit posts through the OAuth API with an app-only token
+    (``REDDIT_CLIENT_ID`` / ``REDDIT_CLIENT_SECRET``). Without credentials
+    the source reports itself unavailable.
 
     Rate-limit policy: 1 request per 2 seconds.
     """
 
     name = "reddit"
     display_name = "Reddit"
+    description = "Discussion threads from programming subreddits."
     max_results = 5
     timeout_seconds = 10
 
     def is_available(self) -> bool:
-        return True
+        settings = get_settings()
+        return bool(settings.reddit_client_id and settings.reddit_client_secret)
+
+    def unavailable_reason(self) -> Optional[str]:
+        if self.is_available():
+            return None
+        return "needs REDDIT_CLIENT_ID and REDDIT_CLIENT_SECRET (Reddit API app)"
 
     async def search(
         self, query: str, max_results: Optional[int] = None
     ) -> list[SourceResult]:
         limit = max_results or self.max_results
         try:
+            if not self.is_available():
+                raise SourceError("not configured")
             async with httpx.AsyncClient(
-                timeout=self.timeout_seconds, headers=_REDDIT_HEADERS
+                timeout=self.timeout_seconds, headers=source_headers()
             ) as client:
+                token = await _access_token(client)
+                client.headers["Authorization"] = f"bearer {token}"
                 await _reddit_throttle()
                 resp = await client.get(
                     _REDDIT_SEARCH,
@@ -216,9 +269,12 @@ class RedditAdapter(SourceAdapter):
                     )
 
                 return results
-        except httpx.TimeoutException:
+        except httpx.TimeoutException as exc:
             logger.warning("Reddit search timed out for query: %s", query)
-            return []
-        except Exception:
-            logger.exception("Reddit search failed for query: %s", query)
-            return []
+            raise SourceError("timed out") from exc
+        except httpx.HTTPStatusError as exc:
+            logger.warning("Reddit search failed (%s): %s", exc, query)
+            raise SourceError(http_error_message(exc)) from exc
+        except httpx.HTTPError as exc:
+            logger.warning("Reddit unreachable: %s", exc)
+            raise SourceError("unreachable") from exc

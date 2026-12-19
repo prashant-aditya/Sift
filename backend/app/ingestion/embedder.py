@@ -10,6 +10,7 @@ import httpx
 import numpy as np
 
 from app.cache.embedding_cache import EmbeddingCache
+from app.observability import annotate, traced
 
 logger = logging.getLogger(__name__)
 
@@ -54,14 +55,17 @@ class EmbeddingGenerator:
     # Public API
     # ------------------------------------------------------------------
 
+    @traced("embed", inputs=(), output=False)
     async def embed(self, texts: list[str]) -> list[list[float]]:
         """Return a list of 384-dim embeddings, one per input text."""
         if not texts:
             return []
+        annotate(texts=len(texts), model=self._model_name)
 
         if self._cache is not None:
             cached: list[list[float] | None] = [self._cache.get(t) for t in texts]
             missing_texts = [t for t, emb in zip(texts, cached) if emb is None]
+            annotate(cache_hits=len(texts) - len(missing_texts))
             if missing_texts:
                 new_embeddings = await self._embed_texts_uncached(missing_texts)
                 it = iter(new_embeddings)
@@ -90,12 +94,16 @@ class EmbeddingGenerator:
     async def _embed_batch(self, texts: list[str]) -> list[list[float]]:
         if self._hf_api_token:
             try:
-                return await self._embed_via_api(texts)
+                result = await self._embed_via_api(texts)
+                annotate(via="hf_api")
+                return result
             except Exception as exc:
+                annotate(hf_api_error=f"{type(exc).__name__}: {exc}")
                 logger.warning(
                     "HF Inference API failed (%s); falling back to local model",
                     exc,
                 )
+        annotate(via="local")
         return self._embed_locally(texts)
 
     async def _embed_via_api(self, texts: list[str]) -> list[list[float]]:

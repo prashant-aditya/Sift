@@ -5,9 +5,13 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.routes.export import router as export_router
 from app.api.routes.health import router as health_router
+from app.api.routes.knowledge import router as knowledge_router
 from app.api.routes.research import router as research_router
 from app.api.routes.sessions import router as sessions_router
+from app.api.routes.sources import router as sources_router
+from app.api.routes.traces import router as traces_router
 from app.cache.embedding_cache import EmbeddingCache
 from app.cache.redis_cache import ResearchCache
 from app.config import get_settings
@@ -18,32 +22,28 @@ from app.db.session import create_engine, create_sessionmaker
 from app.db.vector_store import VectorStore
 from app.ingestion.embedder import EmbeddingGenerator
 from app.ingestion.pipeline import IngestionPipeline
+from app.knowledge.entities import EntityExtractor
+from app.knowledge.graph import KnowledgeGraph
+from app.knowledge.updater import KnowledgeUpdater
 from app.middleware.request_context import RequestContextMiddleware
-from app.sources.arxiv import ArxivAdapter
-from app.sources.duckduckgo import DuckDuckGoAdapter
-from app.sources.hackernews import HackerNewsAdapter
-from app.sources.reddit import RedditAdapter
-from app.sources.registry import SourceRegistry
-from app.sources.wikipedia import WikipediaAdapter
+from app.observability import install as install_observability
+from app.observability.fastapi_hooks import (
+    CorrelationIdMiddleware,
+    TraceRootMiddleware,
+    drain_pending,
+)
+from app.sources.plugin_loader import build_source_registry
 from workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
-
-source_registry = SourceRegistry()
-
-
-def _register_sources() -> None:
-    source_registry.register(DuckDuckGoAdapter())
-    source_registry.register(WikipediaAdapter())
-    source_registry.register(HackerNewsAdapter())
-    source_registry.register(ArxivAdapter())
-    source_registry.register(RedditAdapter())
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
-    _register_sources()
+    # Built-in adapters plus plugins/ (broken plugins are skipped with a
+    # warning).
+    source_registry = build_source_registry()
 
     embedding_cache = EmbeddingCache(max_entries=10_000)
     embedder = EmbeddingGenerator(
@@ -64,6 +64,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     db_engine = create_engine(settings)
     app.state.db_engine = db_engine
     app.state.db_sessionmaker = create_sessionmaker(db_engine)
+    app.state.knowledge_updater = KnowledgeUpdater(
+        EntityExtractor(), KnowledgeGraph(app.state.db_sessionmaker)
+    )
 
     logger.info(
         "Starting Sift backend — chroma_dir=%s, llm=%s, sources=%s",
@@ -73,6 +76,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     yield
     try:
+        await drain_pending()
+    except Exception:
+        logger.exception("Failed to finish saving traces")
+    try:
         await db_engine.dispose()
     except Exception:
         logger.exception("Failed to dispose DB engine")
@@ -81,6 +88,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     setup_logging()
+    install_observability()
 
     app = FastAPI(
         title="Sift Research Engine",
@@ -89,18 +97,26 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    # Last added runs first: CORS -> call ids -> trace root -> request context.
     app.add_middleware(RequestContextMiddleware)
+    app.add_middleware(TraceRootMiddleware)
+    app.add_middleware(CorrelationIdMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:3000"],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["X-Trace-Id", "X-Correlation-ID", "X-LLM-Usage"],
     )
 
     app.include_router(health_router)
+    app.include_router(export_router)
+    app.include_router(knowledge_router)
     app.include_router(research_router)
     app.include_router(sessions_router)
+    app.include_router(sources_router)
+    app.include_router(traces_router)
 
     return app
 

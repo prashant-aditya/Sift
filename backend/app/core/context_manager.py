@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db.models import ResearchSession, ResearchTurn
+from app.observability import annotate, llm_call, traced
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,7 @@ class ContextManager:
         self._summarizer = summarizer or self._default_summarizer()
         self._max_context_tokens = max_context_tokens or self.MAX_CONTEXT_TOKENS
 
+    @traced("build_context", inputs=("session_id",), output=False)
     async def build_context(self, session_id: str, db: AsyncSession) -> str:
         """Return session context string (full or compressed to fit budget)."""
         sid = _parse_session_id(session_id)
@@ -52,9 +54,12 @@ class ContextManager:
             return ""
 
         full_context = self._format_full_context(turns)
-        if self._estimate_tokens(full_context) <= self._max_context_tokens:
+        estimated = self._estimate_tokens(full_context)
+        annotate(turns=len(turns), estimated_tokens=estimated)
+        if estimated <= self._max_context_tokens:
             return full_context
 
+        annotate(compressed=True)
         return await self._compress_older_turns(turns, db)
 
     async def _get_session_turns(
@@ -95,6 +100,7 @@ class ContextManager:
             (t for t in reversed(older) if (t.compressed_context or "").strip()), None
         )
         if cached_turn is not None:
+            annotate(summary_cached=True)
             summary = str(cached_turn.compressed_context or "").strip()
         else:
             text_to_summarize = self._format_full_context(older)
@@ -169,15 +175,24 @@ class ContextManager:
         )
 
         async def _summarize(text: str) -> str:
-            resp = await client.aio.models.generate_content(  # type: ignore[union-attr]
+            with llm_call(
+                provider="google",
                 model=model,
-                contents=text,
-                config=types.GenerateContentConfig(
-                    system_instruction=system,
-                    temperature=0.2,
-                    max_output_tokens=cls.SUMMARY_TOKEN_BUDGET,
-                ),
-            )
+                role="context_summary",
+                system=system,
+                prompt=text,
+                temperature=0.2,
+                max_tokens=cls.SUMMARY_TOKEN_BUDGET,
+            ):
+                resp = await client.aio.models.generate_content(  # type: ignore[union-attr]
+                    model=model,
+                    contents=text,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system,
+                        temperature=0.2,
+                        max_output_tokens=cls.SUMMARY_TOKEN_BUDGET,
+                    ),
+                )
             return (resp.text or "").strip()
 
         return _summarize

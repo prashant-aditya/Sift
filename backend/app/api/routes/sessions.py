@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.api.dependencies import get_current_user
 from app.db.models import ResearchSession, ResearchTurn
 from app.db.models import User
+from app.knowledge.graph import GraphData, KnowledgeGraph
 
 router = APIRouter(prefix="/api/v1", tags=["sessions"])
 
@@ -190,13 +191,18 @@ async def archive_session(
     return None
 
 
-class KnowledgeListResponse(BaseModel):
-    data: list[dict]
-
-
-@router.get("/knowledge", response_model=KnowledgeListResponse, tags=["knowledge"])
-async def list_knowledge(
-    _user: User = Depends(get_current_user),
-) -> KnowledgeListResponse:
-    # Placeholder: the knowledge feature will be implemented in a later goal.
-    return KnowledgeListResponse(data=[])
+@router.get(
+    "/sessions/{session_id}/graph", response_model=GraphData, tags=["knowledge"]
+)
+async def session_graph(
+    session_id: UUID,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(_db),
+) -> GraphData:
+    """Entities and relationships extracted from one research session."""
+    session = await db.get(ResearchSession, session_id)
+    if session is None or session.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Session not found")
+    graph = KnowledgeGraph(_require_sessionmaker(request))
+    return await graph.get_session_graph(user_id=user.id, session_id=session_id)

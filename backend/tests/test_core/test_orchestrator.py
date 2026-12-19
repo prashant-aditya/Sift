@@ -23,7 +23,7 @@ from app.core.orchestrator import (
 )
 from app.db.vector_store import RetrievedChunk
 from app.ingestion.chunker import Chunk
-from app.sources.base import SourceAdapter, SourceResult
+from app.sources.base import SourceAdapter, SourceError, SourceResult
 from app.sources.registry import SourceRegistry
 
 
@@ -862,3 +862,281 @@ class TestSafeSearch:
         assert outcome["source"] == "broken"
         assert outcome["results"] == []
         assert "refused" in outcome["error"]
+
+
+# ---------------------------------------------------------------------------
+# Per-source status events (one terminal event per source, with latency)
+# ---------------------------------------------------------------------------
+
+
+class _UnconfiguredAdapter(FakeAdapter):
+    def unavailable_reason(self) -> str | None:
+        return "needs an API key"
+
+
+class TestPerSourceEvents:
+    def _orch(self, registry, **deps) -> ResearchOrchestrator:
+        return ResearchOrchestrator(
+            query_analyzer=deps["mock_query_analyzer"],
+            source_registry=registry,
+            ingestion_pipeline=deps["mock_ingestion_pipeline"],
+            vector_store=deps["mock_vector_store"],
+            embedder=deps["mock_embedder"],
+            synthesizer=deps["mock_synthesizer"],
+        )
+
+    @pytest.fixture()
+    def deps(
+        self,
+        mock_query_analyzer,
+        mock_ingestion_pipeline,
+        mock_vector_store,
+        mock_embedder,
+        mock_synthesizer,
+    ):
+        return {
+            "mock_query_analyzer": mock_query_analyzer,
+            "mock_ingestion_pipeline": mock_ingestion_pipeline,
+            "mock_vector_store": mock_vector_store,
+            "mock_embedder": mock_embedder,
+            "mock_synthesizer": mock_synthesizer,
+        }
+
+    @pytest.mark.asyncio
+    async def test_every_source_gets_one_terminal_event(self, deps):
+        registry = SourceRegistry()
+        registry.register(
+            FakeAdapter(name="good", results=[_make_source_result(source_name="good")])
+        )
+        registry.register(FakeAdapter(name="empty", results=[]))
+        registry.register(
+            FakeAdapter(name="blocked", error=SourceError("blocked (HTTP 403)"))
+        )
+
+        events = await _collect_events(self._orch(registry, **deps).research("q"))
+
+        terminal = [
+            e for e in events if e["event"] in ("source_complete", "source_error")
+        ]
+        by_source = {e["data"]["source"]: e for e in terminal}
+        assert len(terminal) == 3 == len(by_source)
+
+        assert by_source["good"]["event"] == "source_complete"
+        # Two sub-queries, one result each.
+        assert by_source["good"]["data"]["results_count"] == 2
+        assert isinstance(by_source["good"]["data"]["latency_ms"], int)
+
+        # A source with no results still completes (with 0), not an error.
+        assert by_source["empty"]["event"] == "source_complete"
+        assert by_source["empty"]["data"]["results_count"] == 0
+
+        assert by_source["blocked"] == {
+            "event": "source_error",
+            "data": {"source": "blocked", "error": "blocked (HTTP 403)"},
+        }
+
+    @pytest.mark.asyncio
+    async def test_errors_are_deduplicated_across_sub_queries(self, deps):
+        registry = SourceRegistry()
+        registry.register(
+            FakeAdapter(name="good", results=[_make_source_result(source_name="good")])
+        )
+        registry.register(
+            FakeAdapter(name="limited", error=SourceError("rate limited (HTTP 429)"))
+        )
+
+        events = await _collect_events(self._orch(registry, **deps).research("q"))
+
+        complete = next(e for e in events if e["event"] == "complete")
+        assert complete["data"]["errors"] == ["limited: rate limited (HTTP 429)"]
+
+    @pytest.mark.asyncio
+    async def test_requested_unavailable_source_reports_reason(self, deps):
+        registry = SourceRegistry()
+        registry.register(
+            FakeAdapter(name="good", results=[_make_source_result(source_name="good")])
+        )
+        registry.register(_UnconfiguredAdapter(name="reddit", available=False))
+
+        events = await _collect_events(
+            self._orch(registry, **deps).research(
+                "q", sources=["good", "reddit", "nope"]
+            )
+        )
+
+        errors = {
+            e["data"]["source"]: e["data"]["error"]
+            for e in events
+            if e["event"] == "source_error"
+        }
+        assert errors == {"reddit": "needs an API key", "nope": "unknown source"}
+        # The error arrives with the search phase, before results.
+        phases = [e["data"].get("phase") for e in events if e["event"] == "status"]
+        assert "searching" in phases
+
+    @pytest.mark.asyncio
+    async def test_turn_metrics_record_per_source_stats(self, deps, monkeypatch):
+        registry = SourceRegistry()
+        registry.register(
+            FakeAdapter(name="good", results=[_make_source_result(source_name="good")])
+        )
+        registry.register(FakeAdapter(name="down", error=SourceError("timed out")))
+        orch = self._orch(registry, **deps)
+        saved: dict = {}
+
+        async def _persist(**kwargs):
+            saved.update(kwargs)
+            return None
+
+        monkeypatch.setattr(orch, "_persist_turn", _persist)
+        await _collect_events(orch.research("q"))
+
+        sources = saved["metrics"]["sources"]
+        assert sources["good"]["results"] == 2
+        assert sources["good"]["error"] is None
+        assert sources["down"] == {
+            "results": 0,
+            "latency_ms": sources["down"]["latency_ms"],
+            "error": "timed out",
+        }
+
+
+class TestSafeSearchErrors:
+    @pytest.mark.asyncio
+    async def test_source_error_message_is_kept(self):
+        adapter = FakeAdapter(name="wiki", error=SourceError("blocked (HTTP 403)"))
+        outcome = await ResearchOrchestrator._safe_search(adapter, "q", 5)
+        assert outcome["error"] == "blocked (HTTP 403)"
+        assert outcome["results"] == []
+        assert outcome["latency_ms"] >= 0
+
+    @pytest.mark.asyncio
+    async def test_success_reports_latency(self):
+        adapter = FakeAdapter(name="ok", results=[_make_source_result()])
+        outcome = await ResearchOrchestrator._safe_search(adapter, "q", 5)
+        assert outcome["error"] is None
+        assert isinstance(outcome["latency_ms"], int)
+
+
+# ---------------------------------------------------------------------------
+# Failures end the stream with an error event; a failed chord falls back
+# ---------------------------------------------------------------------------
+
+
+class TestPipelineFailures:
+    @pytest.mark.asyncio
+    async def test_unexpected_failure_ends_with_error_event(self, orchestrator):
+        async def broken(query, chunks, **kwargs):
+            raise RuntimeError("LLM exploded")
+            yield  # pragma: no cover - makes this an async generator
+
+        orchestrator._synthesizer.synthesize = broken
+
+        events = await _collect_events(orchestrator.research("q"))
+
+        assert events[-1]["event"] == "error"
+        assert events[-1]["data"]["message"].startswith("Research failed")
+        assert events[-1]["data"]["session_id"]
+        assert "complete" not in [e["event"] for e in events]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("exc_name", ["llm", "httpx"])
+    async def test_a_model_timeout_ends_with_a_clear_message(
+        self, orchestrator, exc_name
+    ):
+        import httpx
+
+        from app.core.llm_timeouts import TIMEOUT_MESSAGE, LLMTimeoutError
+
+        exc = (
+            LLMTimeoutError("stalled")
+            if exc_name == "llm"
+            else httpx.ReadTimeout("timed out")
+        )
+
+        async def stalled(query, chunks, **kwargs):
+            raise exc
+            yield  # pragma: no cover - makes this an async generator
+
+        orchestrator._synthesizer.synthesize = stalled
+
+        events = await _collect_events(orchestrator.research("q"))
+
+        assert events[-1]["event"] == "error"
+        assert events[-1]["data"]["message"] == TIMEOUT_MESSAGE
+        assert events[-1]["data"]["session_id"]
+        assert "complete" not in [e["event"] for e in events]
+
+    @pytest.mark.asyncio
+    async def test_followup_failure_ends_with_error_event(self, orchestrator):
+        orchestrator._query_analyzer.decompose = AsyncMock(
+            side_effect=RuntimeError("boom")
+        )
+        events = await _collect_events(
+            orchestrator.followup(session_id="s-1", query="q", augmented_query="ctx q")
+        )
+        assert [e["event"] for e in events][-1] == "error"
+
+    @pytest.mark.asyncio
+    async def test_failed_chord_ingests_search_results_in_process(
+        self, orchestrator, mock_ingestion_pipeline, monkeypatch
+    ):
+        import celery
+
+        outcomes = [
+            {
+                "source": "duckduckgo",
+                "results": [
+                    _make_source_result(source_name="duckduckgo").model_dump(
+                        mode="json"
+                    )
+                ],
+                "error": None,
+                "latency_ms": 900,
+            },
+            {
+                "source": "wikipedia",
+                "results": [],
+                "error": "rate limited (HTTP 429)",
+                "latency_ms": 40,
+            },
+            "not-a-dict",
+        ]
+        parent = MagicMock()
+        parent.get.return_value = outcomes
+        result = MagicMock()
+        result.parent = parent  # not MagicMock(parent=...): that is reserved
+        result.get.side_effect = TimeoutError("callback took too long")
+        monkeypatch.setattr(celery, "chord", lambda header: lambda callback: result)
+        orchestrator._celery_app = MagicMock()
+
+        events = await _collect_events(orchestrator.research("q"))
+
+        by_type = [e["event"] for e in events]
+        assert by_type[-1] == "complete"
+        # Results came from the chord's search tasks and were ingested here.
+        ingested = mock_ingestion_pipeline.process.await_args.args[0]
+        assert [r.source_name for r in ingested] == ["duckduckgo"]
+        terminal = {
+            e["data"]["source"]: e
+            for e in events
+            if e["event"] in ("source_complete", "source_error")
+        }
+        assert terminal["duckduckgo"]["data"]["latency_ms"] == 900
+        assert terminal["wikipedia"]["event"] == "source_error"
+        parent.get.assert_called_once_with(timeout=10, propagate=False)
+
+    @pytest.mark.asyncio
+    async def test_failed_chord_without_results_reports_error(
+        self, orchestrator, monkeypatch
+    ):
+        import celery
+
+        result = MagicMock()
+        result.parent = None
+        result.get.side_effect = TimeoutError("no workers")
+        monkeypatch.setattr(celery, "chord", lambda header: lambda callback: result)
+        orchestrator._celery_app = MagicMock()
+
+        events = await _collect_events(orchestrator.research("q"))
+        assert events[-1]["event"] == "error"

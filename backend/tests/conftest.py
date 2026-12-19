@@ -15,6 +15,45 @@ def _reset_settings_cache():
     get_settings.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def _isolate_settings_env(monkeypatch):
+    """``Settings`` comes from its defaults unless a test sets a value.
+
+    Docker Compose loads the developer's ``.env`` into the process
+    environment, and ``Settings`` also reads ``./.env``; either would make
+    tests depend on local configuration (e.g. ``LLM_PROVIDER=nvidia``).
+    """
+    from app.config import Settings
+
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    for name, field in Settings.model_fields.items():
+        monkeypatch.delenv(name.upper(), raising=False)
+        if isinstance(field.validation_alias, str):
+            monkeypatch.delenv(field.validation_alias, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_traces(tmp_path, monkeypatch):
+    """Tracing is off unless a test turns it on, and never writes to ./logs.
+
+    ``trace_config`` falls back to ``.env`` for unset keys; tests must not
+    depend on the developer's ``.env``.
+    """
+    from app.observability import trace_config
+
+    monkeypatch.setattr(trace_config, "_file_env", lambda: {})
+    monkeypatch.setenv("TRACE_LOG_DIR", str(tmp_path / "trace_logs"))
+    for name in (
+        "APP_ENV",
+        "ENV",
+        "TRACE_DIR",
+        "TRACE_VIEWER_KEY",
+        "TRACE_VIEWER_EMAILS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    yield
+
+
 @pytest.fixture
 def mock_groq_client():
     """Mocked LLM client for QueryAnalyzer and Synthesizer tests.

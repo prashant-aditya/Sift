@@ -18,6 +18,7 @@ from google import genai
 from google.genai import types
 
 from app.config import get_settings
+from app.core.llm_timeouts import with_idle_timeout, within
 from app.core.prompts import (
     NO_SOURCES_RESPONSE,
     SYNTHESIS_SOURCE_HEADER_TEMPLATE,
@@ -25,6 +26,7 @@ from app.core.prompts import (
     SYNTHESIS_USER_MESSAGE_TEMPLATE,
 )
 from app.db.vector_store import RetrievedChunk
+from app.observability import annotate, llm_call
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +95,7 @@ class Synthesizer:
         information without calling the LLM.
         """
         if not chunks:
+            annotate(no_sources=True)
             yield NO_SOURCES_RESPONSE
             return
 
@@ -104,19 +107,38 @@ class Synthesizer:
             ):
                 yield t
         else:
-            stream = await self._client.aio.models.generate_content_stream(  # type: ignore[union-attr]
+            with llm_call(
+                provider="google",
                 model=self._model,
-                contents=user_message,
-                config=types.GenerateContentConfig(
-                    system_instruction=SYNTHESIS_SYSTEM_PROMPT,
-                    temperature=temperature,
-                    max_output_tokens=max_tokens,
-                ),
-            )
+                role="synthesis",
+                system=SYNTHESIS_SYSTEM_PROMPT,
+                prompt=user_message,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            ):
+                settings = get_settings()
+                stream = await within(
+                    self._client.aio.models.generate_content_stream(  # type: ignore[union-attr]
+                        model=self._model,
+                        contents=user_message,
+                        config=types.GenerateContentConfig(
+                            system_instruction=SYNTHESIS_SYSTEM_PROMPT,
+                            temperature=temperature,
+                            max_output_tokens=max_tokens,
+                        ),
+                    ),
+                    seconds=settings.llm_first_token_timeout_s,
+                    what="Starting the answer",
+                )
 
-            async for chunk in stream:
-                if chunk.text:
-                    yield chunk.text
+                async for chunk in with_idle_timeout(
+                    stream,
+                    first_s=settings.llm_first_token_timeout_s,
+                    idle_s=settings.llm_stream_idle_timeout_s,
+                    what="The answer",
+                ):
+                    if chunk.text:
+                        yield chunk.text
 
     async def _synthesize_via_nvidia(
         self,
@@ -138,31 +160,66 @@ class Synthesizer:
             "stream": True,
         }
 
-        async with httpx.AsyncClient(timeout=None) as client:
-            async with client.stream(
-                "POST", url, json=payload, headers=headers
-            ) as resp:
-                resp.raise_for_status()
-                async for line in resp.aiter_lines():
-                    if not line:
-                        continue
-                    if not line.startswith("data:"):
-                        continue
-                    data_str = line[len("data:") :].strip()
-                    if data_str == "[DONE]":
-                        break
-                    import json
+        with llm_call(
+            provider="nvidia",
+            model=self._model,
+            role="synthesis",
+            messages=payload["messages"],
+            temperature=temperature,
+            max_tokens=max_tokens,
+        ) as call:
+            text: list[str] = []
+            usage: dict | None = None
+            finish_reason: str | None = None
+            settings = get_settings()
+            # The read timeout covers waiting for the first token and every
+            # gap after it.
+            timeout = httpx.Timeout(
+                connect=15.0,
+                read=settings.llm_first_token_timeout_s,
+                write=30.0,
+                pool=15.0,
+            )
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                async with client.stream(
+                    "POST", url, json=payload, headers=headers
+                ) as resp:
+                    resp.raise_for_status()
+                    async for line in resp.aiter_lines():
+                        if not line:
+                            continue
+                        if not line.startswith("data:"):
+                            continue
+                        data_str = line[len("data:") :].strip()
+                        if data_str == "[DONE]":
+                            break
+                        import json
 
-                    try:
-                        data = json.loads(data_str)
-                    except Exception:
-                        continue
-                    choices = data.get("choices") or []
-                    if not choices:
-                        continue
-                    delta = (choices[0].get("delta") or {}).get("content")
-                    if delta:
-                        yield delta
+                        try:
+                            data = json.loads(data_str)
+                        except Exception:
+                            continue
+                        usage = data.get("usage") or usage
+                        choices = data.get("choices") or []
+                        if not choices:
+                            continue
+                        finish_reason = choices[0].get("finish_reason") or finish_reason
+                        delta = (choices[0].get("delta") or {}).get("content")
+                        if delta:
+                            text.append(delta)
+                            yield delta
+            # Streams report tokens only when the server sends a usage chunk.
+            call.record_response(
+                {
+                    "usage": usage,
+                    "choices": [
+                        {
+                            "message": {"content": "".join(text)},
+                            "finish_reason": finish_reason,
+                        }
+                    ],
+                }
+            )
 
     async def synthesize_complete(
         self,

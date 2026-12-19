@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.api.routes.knowledge import router as knowledge_router
 from app.api.routes.research import router as research_router
 from app.api.routes.sessions import router as sessions_router
 from app.db.models import Base
@@ -30,6 +31,7 @@ async def app_with_db(tmp_path, monkeypatch):
     app = FastAPI()
     app.include_router(research_router)
     app.include_router(sessions_router)
+    app.include_router(knowledge_router)
 
     class _S:
         database_url = db_url
