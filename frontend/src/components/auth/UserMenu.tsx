@@ -20,7 +20,11 @@ function getInitials(email: string): string {
   return name.slice(0, 2).toUpperCase();
 }
 
-export function UserMenu() {
+/**
+ * The account menu. "icon" is a round avatar button; "rail" is the account
+ * block at the foot of the app rail (avatar, name and email).
+ */
+export function UserMenu({ variant = "icon" }: { variant?: "icon" | "rail" }) {
   const router = useRouter();
   const { user, signOut } = useAuth();
 
@@ -41,23 +45,52 @@ export function UserMenu() {
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon"
-            className="touch-target rounded-full"
-            aria-label="User menu"
-          />
-        }
-      >
-        <Avatar size="sm">
-          {avatarUrl && <AvatarImage src={avatarUrl} alt={displayName} />}
-          <AvatarFallback>{getInitials(email)}</AvatarFallback>
-        </Avatar>
-      </DropdownMenuTrigger>
+      {variant === "rail" ? (
+        <DropdownMenuTrigger
+          render={
+            <button
+              type="button"
+              className="flex w-full items-center gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors hover:bg-card/60"
+              aria-label="User menu"
+            />
+          }
+        >
+          <Avatar size="sm">
+            {avatarUrl && <AvatarImage src={avatarUrl} alt="" />}
+            <AvatarFallback className="bg-gradient-to-br from-[#3b2a66] to-raised text-[11px] font-semibold text-orchid">
+              {getInitials(email)}
+            </AvatarFallback>
+          </Avatar>
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate text-[13px] font-medium text-foreground">
+              {displayName !== email ? displayName : "Your account"}
+            </span>
+            <span className="truncate text-[11px] text-muted-foreground">{email}</span>
+          </span>
+        </DropdownMenuTrigger>
+      ) : (
+        <DropdownMenuTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon"
+              className="touch-target rounded-full"
+              aria-label="User menu"
+            />
+          }
+        >
+          <Avatar size="sm">
+            {avatarUrl && <AvatarImage src={avatarUrl} alt={displayName} />}
+            <AvatarFallback>{getInitials(email)}</AvatarFallback>
+          </Avatar>
+        </DropdownMenuTrigger>
+      )}
 
-      <DropdownMenuContent align="end" side="bottom" sideOffset={8}>
+      <DropdownMenuContent
+        align={variant === "rail" ? "start" : "end"}
+        side={variant === "rail" ? "top" : "bottom"}
+        sideOffset={8}
+      >
         {/* Base UI requires group labels to sit inside a group. */}
         <DropdownMenuGroup>
           <DropdownMenuLabel className="font-normal">

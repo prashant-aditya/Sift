@@ -7,7 +7,11 @@ test("home streams a cited answer in mock mode", async ({ page }) => {
   await runResearch(page, "How do large language models work?");
 
   await waitForAnswer(page, "Large Language Models");
-  await expect(page.getByLabel("Citations panel")).toBeVisible();
+  // The evidence panel ranks the sources; picking one highlights its markers.
+  const evidence = page.getByRole("complementary", { name: "Evidence" });
+  await expect(evidence).toBeVisible();
+  await evidence.getByRole("button", { name: /^Source 1: / }).click();
+  await expect(evidence.getByRole("button", { name: /^Source 1: .*Selected$/ })).toHaveAttribute("aria-pressed", "true");
 });
 
 test("protected pages redirect to login without a session", async ({ page }) => {

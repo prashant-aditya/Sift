@@ -21,12 +21,9 @@ interface SourceIndicatorProps {
   sourceStatuses: SourceStatus[];
 }
 
-function SourcePill({ source }: { source: SourceStatus }) {
-  const config = SOURCE_MAP[source.name];
-  const Icon = config?.icon;
-
-  const statusLabel =
-    source.status === "waiting"
+/** Spoken status of one source, shared by the pills and the progress card. */
+export function sourceStatusLabel(source: SourceStatus): string {
+  return source.status === "waiting"
       ? "Waiting"
       : source.status === "searching"
         ? "Searching"
@@ -37,6 +34,12 @@ function SourcePill({ source }: { source: SourceStatus }) {
             : source.status === "skipped"
               ? "Not searched"
           : `Error: ${source.error ?? "Unknown error"}`;
+}
+
+function SourcePill({ source }: { source: SourceStatus }) {
+  const config = SOURCE_MAP[source.name];
+  const Icon = config?.icon;
+  const statusLabel = sourceStatusLabel(source);
 
   const pill = (
     <div

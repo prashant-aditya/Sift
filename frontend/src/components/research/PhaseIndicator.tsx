@@ -25,14 +25,14 @@ interface PhaseConfig {
 }
 
 const PHASE_CONFIGS: Record<string, PhaseConfig> = {
-  decomposing: { label: "Decomposing query...", icon: BrainCircuit },
-  decomposed: { label: "Planning searches...", icon: ListTree },
-  searching: { label: "Searching sources...", icon: Search },
-  processing: { label: "Processing results...", icon: Cog },
-  storing: { label: "Indexing results...", icon: Database },
-  retrieving: { label: "Finding relevant passages...", icon: FileSearch },
-  cached: { label: "Using a recent answer...", icon: History },
-  synthesizing: { label: "Synthesizing answer...", icon: Sparkles },
+  decomposing: { label: "Breaking your question into focused searches…", icon: BrainCircuit },
+  decomposed: { label: "Planning the searches…", icon: ListTree },
+  searching: { label: "Searching sources…", icon: Search },
+  processing: { label: "Reading the results…", icon: Cog },
+  storing: { label: "Indexing the passages…", icon: Database },
+  retrieving: { label: "Comparing passages and ranking relevant evidence…", icon: FileSearch },
+  cached: { label: "Reusing a recent answer…", icon: History },
+  synthesizing: { label: "Writing the answer…", icon: Sparkles },
 };
 
 function getPhaseConfig(
@@ -45,7 +45,7 @@ function getPhaseConfig(
   if (phase === "searching" && sourcesActive) {
     return {
       ...config,
-      label: `Searching ${sourcesActive} sources...`,
+      label: `Searching ${sourcesActive} sources…`,
     };
   }
 
@@ -66,7 +66,7 @@ export function PhaseIndicator({ phase, sourcesActive }: PhaseIndicatorProps) {
       aria-live="polite"
       aria-atomic="true"
       className={cn(
-        "flex items-center gap-2 text-sm text-muted-foreground",
+        "flex items-center gap-2 text-sm font-medium text-orchid",
         "animate-in fade-in duration-200 motion-reduce:animate-none",
       )}
     >

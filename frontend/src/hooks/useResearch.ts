@@ -28,6 +28,8 @@ interface UseResearchReturn {
   sourceStatuses: SourceStatus[];
   sessionId: string | null;
   agentEvents: AgentEvent[];
+  /** The focused searches the question was split into (from "decomposed"). */
+  subQueries: string[];
   error: string | null;
   isStreaming: boolean;
   startResearch: (
@@ -86,6 +88,7 @@ export function useResearch(): UseResearchReturn {
   const [sourceStatuses, setSourceStatuses] = useState<SourceStatus[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [agentEvents, setAgentEvents] = useState<AgentEvent[]>([]);
+  const [subQueries, setSubQueries] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const tokensRef = useRef("");
@@ -97,6 +100,9 @@ export function useResearch(): UseResearchReturn {
         case "status": {
           const payload = parseEventData<StatusEventData>(raw);
           setPhase(payload.phase);
+          if (Array.isArray(payload.sub_queries)) {
+            setSubQueries(payload.sub_queries.filter((q) => typeof q === "string"));
+          }
 
           if (payload.phase === "searching") {
             setSourceStatuses((prev) =>
@@ -222,6 +228,7 @@ export function useResearch(): UseResearchReturn {
     setSourceStatuses([]);
     setSessionId(null);
     setAgentEvents([]);
+    setSubQueries([]);
     setError(null);
     tokensRef.current = "";
   }, []);
@@ -249,6 +256,7 @@ export function useResearch(): UseResearchReturn {
       setTokens("");
       setCitations([]);
       setAgentEvents([]);
+      setSubQueries([]);
       setError(null);
       tokensRef.current = "";
       setPhase("decomposing");
@@ -273,6 +281,7 @@ export function useResearch(): UseResearchReturn {
     sourceStatuses,
     sessionId,
     agentEvents,
+    subQueries,
     error,
     isStreaming: isConnected,
     startResearch,

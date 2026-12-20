@@ -1,7 +1,15 @@
 "use client";
 
 import { useState, useCallback } from "react";
-import { AlertTriangle, RefreshCw, SearchX, ChevronDown } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  ChevronDown,
+  PanelRight,
+  Plus,
+  RefreshCw,
+  SearchX,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -11,11 +19,22 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
-import { PhaseIndicator } from "./PhaseIndicator";
-import { SourceIndicator } from "./SourceIndicator";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { ResearchStream } from "./ResearchStream";
-import { CitationSidebar } from "./CitationSidebar";
-import type { ResearchPhase, Citation, SourceStatus } from "@/types/research";
+import { RunProgress } from "./RunProgress";
+import { EvidencePanel } from "./EvidencePanel";
+import type {
+  Citation,
+  ResearchDepth,
+  ResearchPhase,
+  SourceStatus,
+} from "@/types/research";
 
 interface ResearchViewProps {
   phase: ResearchPhase;
@@ -25,6 +44,15 @@ interface ResearchViewProps {
   isStreaming: boolean;
   error: string | null;
   onRetry?: () => void;
+  subQueries?: string[];
+  /** The question being researched, shown as the page title. */
+  query?: string;
+  depth?: ResearchDepth;
+  onNewResearch?: () => void;
+  /** Shown between the title and the progress card (earlier turns). */
+  before?: React.ReactNode;
+  /** Shown under the answer (sign-in prompt, follow-up input). */
+  children?: React.ReactNode;
 }
 
 function ResearchSkeleton() {
@@ -79,7 +107,7 @@ function ErrorState({
   return (
     <div
       role="alert"
-      className="flex flex-col items-center justify-center py-16 text-center"
+      className="flex flex-col items-center justify-center rounded-[16px] border border-border bg-surface-2 px-6 py-14 text-center"
     >
       <div className="mb-4 rounded-full bg-destructive/10 p-4">
         <AlertTriangle
@@ -136,20 +164,25 @@ export function ResearchView({
   tokens,
   citations,
   sourceStatuses,
+  subQueries = [],
   isStreaming,
   error,
   onRetry,
+  query,
+  depth,
+  onNewResearch,
+  before,
+  children,
 }: ResearchViewProps) {
-  const [highlightedCitationId, setHighlightedCitationId] = useState<
-    number | null
-  >(null);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
 
   const handleCitationClick = useCallback((id: number) => {
-    setHighlightedCitationId(id);
-  }, []);
-
-  const handleHighlightClear = useCallback(() => {
-    setHighlightedCitationId(null);
+    setSelectedId(id);
+    // Below 1280 px the evidence panel is a drawer: open it on the source.
+    if (typeof window !== "undefined" && !window.matchMedia("(min-width: 1280px)").matches) {
+      setSheetOpen(true);
+    }
   }, []);
 
   const hasCitations = citations.length > 0;
@@ -160,45 +193,114 @@ export function ResearchView({
   const isError = phase === "error";
   const hasNoResults = isComplete && !tokens && citations.length === 0;
 
+  let body: React.ReactNode;
   if (isError && error) {
-    return <ErrorState error={error} onRetry={onRetry} />;
-  }
-
-  if (hasNoResults) {
-    return <NoResultsState onRetry={onRetry} />;
+    body = <ErrorState error={error} onRetry={onRetry} />;
+  } else if (hasNoResults) {
+    body = <NoResultsState onRetry={onRetry} />;
+  } else if (isInitialLoading || !tokens) {
+    body = (
+      <div className="rounded-[16px] border border-border bg-surface-2 px-6 py-[22px]">
+        <ResearchSkeleton />
+      </div>
+    );
+  } else {
+    body = (
+      <article
+        aria-label="Answer"
+        className="rounded-[16px] border border-border bg-surface-2 px-6 py-[22px]"
+      >
+        <ResearchStream
+          tokens={tokens}
+          citations={citations}
+          isStreaming={isStreaming}
+          onCitationClick={handleCitationClick}
+          highlightedId={selectedId}
+        />
+        {hasCitations && (
+          <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-border pt-4 xl:hidden">
+            <Button variant="ghost" size="sm" className="ml-auto text-orchid" onClick={() => setSheetOpen(true)}>
+              View all {citations.length} sources
+              <ArrowRight className="size-3.5" aria-hidden="true" />
+            </Button>
+          </div>
+        )}
+      </article>
+    );
   }
 
   return (
-    <div
-      className={
-        hasCitations
-          ? "grid grid-cols-1 gap-6 lg:grid-cols-[1fr_320px]"
-          : "w-full"
-      }
-    >
-      <div className="min-w-0 space-y-4">
-        <PhaseIndicator phase={phase} />
-        <SourceIndicator sourceStatuses={sourceStatuses} />
-
-        {isInitialLoading ? (
-          <ResearchSkeleton />
-        ) : (
-          <ResearchStream
-            tokens={tokens}
-            citations={citations}
+    <div className="flex min-h-full items-stretch">
+      <div className="min-w-0 flex-1 px-5 py-8 sm:px-[clamp(20px,4vw,56px)]">
+        <div className="mx-auto flex max-w-[760px] flex-col gap-[18px]">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="meta-label !text-[10px]">
+              Research{depth ? ` · ${depth.charAt(0).toUpperCase()}${depth.slice(1)}` : ""}
+            </span>
+            <div className="ml-auto flex items-center gap-2">
+              {hasCitations && (
+                <Button variant="outline" size="sm" className="xl:hidden" onClick={() => setSheetOpen(true)}>
+                  <PanelRight className="size-3.5" aria-hidden="true" />
+                  Sources ({citations.length})
+                </Button>
+              )}
+              {onNewResearch && (
+                <Button variant="outline" size="sm" onClick={onNewResearch} disabled={isStreaming}>
+                  <Plus className="size-3.5" aria-hidden="true" />
+                  New research
+                </Button>
+              )}
+            </div>
+          </div>
+          {query && (
+            <h1 className="font-serif text-[clamp(28px,4vw,40px)] font-normal leading-[1.1] [overflow-wrap:anywhere]">
+              {query}
+            </h1>
+          )}
+          {before}
+          <RunProgress
+            phase={phase}
+            sourceStatuses={sourceStatuses}
+            subQueries={subQueries}
             isStreaming={isStreaming}
-            onCitationClick={handleCitationClick}
+            hasAnswer={Boolean(tokens)}
           />
-        )}
+          {body}
+          {children}
+        </div>
       </div>
 
       {hasCitations && (
-        <CitationSidebar
-          citations={citations}
-          highlightedId={highlightedCitationId}
-          onHighlightClear={handleHighlightClear}
-        />
+        <aside
+          aria-label="Evidence"
+          className="sticky top-0 hidden h-[calc(100dvh-4rem)] w-[340px] shrink-0 self-start overflow-y-auto border-l border-border bg-background px-[18px] py-[22px] xl:block"
+        >
+          <EvidencePanel
+            citations={citations}
+            sourceStatuses={sourceStatuses}
+            selectedId={selectedId}
+            onSelect={setSelectedId}
+          />
+        </aside>
       )}
+
+      <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+        <SheetContent side="right" className="w-[360px] max-w-[92vw] overflow-y-auto bg-background p-5 sm:max-w-[360px]">
+          <SheetHeader className="p-0">
+            <SheetTitle>Sources</SheetTitle>
+            <SheetDescription>
+              Sorted by relevance. Pick one to highlight where it is cited.
+            </SheetDescription>
+          </SheetHeader>
+          <EvidencePanel
+            hideHeading
+            citations={citations}
+            sourceStatuses={sourceStatuses}
+            selectedId={selectedId}
+            onSelect={setSelectedId}
+          />
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }

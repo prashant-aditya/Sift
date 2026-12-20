@@ -2,9 +2,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { addSessionCookie, signApiRequests } from "./helpers";
 
 /**
- * One font system on every page (M4.5): Syne for text, Syne Mono for code,
- * Cormorant Garamond for display headings. Fonts are loaded once in
- * `app/layout.tsx`; no page sets its own family.
+ * One font system on every page (M4.5, design spec): Inter for text,
+ * JetBrains Mono for domains, ids and code, Playfair Display for editorial
+ * headings. Fonts are loaded once in `app/layout.tsx`; no page sets its own
+ * family.
  */
 
 const live = Boolean(process.env.E2E_BASE_URL);
@@ -29,26 +30,26 @@ test.beforeEach(async ({ context, baseURL }) => {
 });
 
 for (const path of PAGES) {
-  test(`text on ${path} uses Syne`, async ({ page }) => {
+  test(`text on ${path} uses Inter`, async ({ page }) => {
     // "load" waits for the stylesheets; before them every page is Times New Roman.
     await page.goto(path, { waitUntil: "load" });
     for (const selector of ["body", "header", "main"]) {
       await expect
         .poll(() => family(page, selector), { message: `${selector} on ${path}` })
-        .toMatch(/^"?Syne"?,/);
+        .toMatch(/^"?Inter"?,/);
     }
     // Real text inside the page, not only the containers.
     const text = page.locator("main :is(h1, h2, p, label, button)").first();
     await expect(text).toBeVisible();
-    expect(await text.evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/Syne|Cormorant/);
+    expect(await text.evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/Inter|Playfair Display|JetBrains Mono/);
   });
 }
 
-test("code uses Syne Mono and display headings use Cormorant Garamond", async ({ page }) => {
+test("code uses JetBrains Mono and display headings use Playfair Display", async ({ page }) => {
   test.skip(live, "uses mock pages with known content");
   await page.goto("/settings/schedules", { waitUntil: "load" });
-  await expect.poll(() => family(page, "main .font-mono")).toMatch(/^"?Syne Mono"?,/);
+  await expect.poll(() => family(page, "main .font-mono")).toMatch(/^"?JetBrains Mono"?,/);
 
   await page.goto("/", { waitUntil: "load" });
-  await expect.poll(() => family(page, "h1")).toMatch(/Cormorant Garamond/);
+  await expect.poll(() => family(page, "h1")).toMatch(/Playfair Display/);
 });

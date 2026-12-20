@@ -62,6 +62,6 @@ test.describe("signed in", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
     await expect(page.getByRole("complementary", { name: "Session sidebar" })).toBeHidden();
-    await expect(page.getByRole("button", { name: "Open session menu" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Open menu" })).toBeVisible();
   });
 });

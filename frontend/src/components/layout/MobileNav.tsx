@@ -9,7 +9,7 @@ import {
   SheetContent,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { SessionSidebar } from "@/components/layout/SessionSidebar";
+import { AppRail } from "@/components/layout/AppRail";
 import type { Session } from "@/types/session";
 
 interface MobileNavProps {
@@ -18,6 +18,7 @@ interface MobileNavProps {
   onArchive: (id: string) => void;
 }
 
+/** Below 1024 px the app rail opens as a drawer from the left. */
 export function MobileNav({ sessions, isLoading, onArchive }: MobileNavProps) {
   const [open, setOpen] = useState(false);
 
@@ -28,27 +29,26 @@ export function MobileNav({ sessions, isLoading, onArchive }: MobileNavProps) {
           render={
             <Button
               variant="ghost"
-              size="icon-sm"
-              aria-label="Open session menu"
+              size="icon"
+              className="touch-target"
+              aria-label="Open menu"
             />
           }
         >
-          <Menu className="size-4" />
+          <Menu className="size-5" />
         </SheetTrigger>
         <SheetContent
           side="left"
-          className="w-full max-w-none sm:max-w-none p-0"
+          className="w-[280px] max-w-[85vw] bg-sidebar p-0 sm:max-w-[280px]"
           showCloseButton
         >
-          <SheetTitle className="sr-only">Session history</SheetTitle>
-          <div className="flex h-full flex-col pt-10">
-            <SessionSidebar
-              sessions={sessions}
-              isLoading={isLoading}
-              onArchive={onArchive}
-              onNavigate={() => setOpen(false)}
-            />
-          </div>
+          <SheetTitle className="sr-only">Menu</SheetTitle>
+          <AppRail
+            sessions={sessions}
+            isLoading={isLoading}
+            onArchive={onArchive}
+            onNavigate={() => setOpen(false)}
+          />
         </SheetContent>
       </Sheet>
     </div>

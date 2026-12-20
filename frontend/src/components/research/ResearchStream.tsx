@@ -27,26 +27,31 @@ interface ResearchStreamProps {
   citations: Citation[];
   isStreaming: boolean;
   onCitationClick?: (id: number) => void;
+  /** The source selected in the evidence panel: its markers are highlighted. */
+  highlightedId?: number | null;
 }
 
 function CitationBadge({
   id,
   citations,
   onClick,
+  highlighted = false,
 }: {
   id: number;
   citations: Citation[];
   onClick?: (id: number) => void;
+  highlighted?: boolean;
 }) {
   const citation = citations.find((c) => c.id === id);
 
   const handleActivate = useCallback(() => onClick?.(id), [onClick, id]);
 
   const badgeClasses = cn(
-    "inline-flex size-5 items-center justify-center rounded-full text-[10px] font-bold",
-    "align-super cursor-pointer transition-colors motion-reduce:transition-none",
-    "bg-primary/15 text-primary hover:bg-primary/25",
-    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+    "mx-px inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-[5px] px-1 align-[2px] font-mono text-[10px] not-italic",
+    "cursor-pointer transition-colors motion-reduce:transition-none",
+    highlighted
+      ? "bg-primary text-primary-foreground"
+      : "bg-primary/15 text-orchid hover:bg-primary/30",
   );
 
   const label = citation
@@ -95,6 +100,7 @@ function parseCitations(
   text: string,
   citations: Citation[],
   onCitationClick?: (id: number) => void,
+  highlightedId?: number | null,
 ): ReactNode[] {
   const parts: ReactNode[] = [];
   const regex = /\[(\d+)\]/g;
@@ -112,6 +118,7 @@ function parseCitations(
         id={citationId}
         citations={citations}
         onClick={onCitationClick}
+        highlighted={highlightedId === citationId}
       />,
     );
     lastIndex = match.index + match[0].length;
@@ -129,6 +136,7 @@ export function ResearchStream({
   citations,
   isStreaming,
   onCitationClick,
+  highlightedId = null,
 }: ResearchStreamProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [userScrolledUp, setUserScrolledUp] = useState(false);
@@ -167,9 +175,9 @@ export function ResearchStream({
 
   const markdownComponents = {
     p: ({ children, ...props }: ComponentPropsWithoutRef<"p">) => {
-      const processed = processChildren(children, citations, onCitationClick);
+      const processed = processChildren(children, citations, onCitationClick, highlightedId);
       return (
-        <p className="mb-4 leading-7" {...props}>
+        <p className="mb-3 text-[15px] leading-[1.7] text-foreground/85" {...props}>
           {processed}
         </p>
       );
@@ -223,9 +231,9 @@ export function ResearchStream({
       </ol>
     ),
     li: ({ children, ...props }: ComponentPropsWithoutRef<"li">) => {
-      const processed = processChildren(children, citations, onCitationClick);
+      const processed = processChildren(children, citations, onCitationClick, highlightedId);
       return (
-        <li className="leading-7" {...props}>
+        <li className="text-[15px] leading-[1.7] text-foreground/85" {...props}>
           {processed}
         </li>
       );
@@ -280,7 +288,7 @@ export function ResearchStream({
     <div className="relative">
       <div
         ref={containerRef}
-        className="max-h-[60vh] overflow-y-auto scroll-smooth pr-2"
+        className="outline-none"
         aria-live="polite"
         aria-atomic="false"
         role="region"
@@ -325,17 +333,18 @@ function processChildren(
   children: ReactNode,
   citations: Citation[],
   onCitationClick?: (id: number) => void,
+  highlightedId?: number | null,
 ): ReactNode {
   if (!children) return children;
 
   if (typeof children === "string") {
-    return parseCitations(children, citations, onCitationClick);
+    return parseCitations(children, citations, onCitationClick, highlightedId);
   }
 
   if (Array.isArray(children)) {
     return children.map((child, i) => {
       if (typeof child === "string") {
-        const parsed = parseCitations(child, citations, onCitationClick);
+        const parsed = parseCitations(child, citations, onCitationClick, highlightedId);
         return parsed.length === 1 ? (
           parsed[0]
         ) : (

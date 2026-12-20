@@ -57,6 +57,8 @@ export interface StatusEventData {
   phase: Exclude<ResearchPhase, "idle" | "complete" | "error">;
   message?: string;
   sources_active?: number;
+  /** Sent with phase "decomposed". */
+  sub_queries?: string[];
 }
 
 export interface SourceCompleteEventData {
