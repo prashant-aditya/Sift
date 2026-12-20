@@ -5,11 +5,15 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.routes.analytics import router as analytics_router
 from app.api.routes.export import router as export_router
 from app.api.routes.health import router as health_router
 from app.api.routes.knowledge import router as knowledge_router
+from app.api.routes.notifications import router as notifications_router
 from app.api.routes.research import router as research_router
+from app.api.routes.schedules import router as schedules_router
 from app.api.routes.sessions import router as sessions_router
+from app.api.routes.sharing import router as sharing_router
 from app.api.routes.sources import router as sources_router
 from app.api.routes.traces import router as traces_router
 from app.cache.embedding_cache import EmbeddingCache
@@ -111,10 +115,14 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(health_router)
+    app.include_router(analytics_router)
     app.include_router(export_router)
     app.include_router(knowledge_router)
+    app.include_router(notifications_router)
     app.include_router(research_router)
+    app.include_router(schedules_router)
     app.include_router(sessions_router)
+    app.include_router(sharing_router)
     app.include_router(sources_router)
     app.include_router(traces_router)
 

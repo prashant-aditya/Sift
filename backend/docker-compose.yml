@@ -63,8 +63,33 @@ services:
         "workers.celery_app.celery_app",
         "worker",
         "-Q",
-        "search,ingestion",
+        "search,ingestion,background",
         "--loglevel=info",
+      ]
+    restart: unless-stopped
+
+  # Celery Beat: starts scheduled research at 07:00 UTC daily. Run one only.
+  beat:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sift-beat
+    env_file:
+      - .env
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    depends_on:
+      - redis
+    command:
+      [
+        "celery",
+        "-A",
+        "workers.celery_app.celery_app",
+        "beat",
+        "--loglevel=info",
+        "--schedule",
+        "/tmp/celerybeat-schedule",
       ]
     restart: unless-stopped
 

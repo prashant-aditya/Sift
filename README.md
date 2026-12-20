@@ -2334,10 +2334,36 @@ Where the build differs from the plan below:
 - **Plugins:** `plugins/<name>/config.yaml` (validated by `PluginConfig` in `app/sources/plugin.py`) is enough for a JSON API; an optional `__init__.py` can subclass `SourcePlugin` and override `build_params`/`parse_item`/`search`. Broken plugins, and plugins whose name clashes with a built-in, are skipped with a warning. Plugin rate limits join the shared token-bucket limiter. Requires `PyYAML`. Guide: `docs/custom-source-plugins.md`; example: `plugins/stackoverflow/` (`SO_API_KEY` optional).
 - **`GET /api/v1/sources`** is public and returns `[{name, display_name, description, kind: builtin|plugin, available, unavailable_reason}]`, built-ins first.
 - **Export** (`app/knowledge/export.py`, `app/api/routes/export.py`):
-  - `GET /api/v1/sessions/{id}/export?format=markdown|json` (owner only; 404 otherwise) and `GET /api/v1/knowledge/export?format=obsidian|json` (archived sessions excluded, up to 5,000 entities).
+  - `GET /api/v1/sessions/{id}/export?format=markdown|json` (anyone with access to the session: owner, editor or viewer; 404 otherwise) and `GET /api/v1/knowledge/export?format=obsidian|json` (archived sessions excluded, up to 5,000 entities).
   - JSON exports are versioned: `sift.session.v1` and `sift.knowledge.v1`.
   - The Obsidian ZIP has a `Sift Knowledge/` folder with an index note, `Entities/` notes (YAML frontmatter, outgoing and incoming relationships, sessions) and `Sessions/` notes. Every `[[wikilink]]` points to a note in the ZIP; links to entities or sessions that weren't exported are dropped. Checked live: 54 notes, 53 distinct links, none broken.
   - Filenames are made safe for Windows, macOS and Obsidian; `Content-Disposition` carries both an ASCII and a UTF-8 name.
+- **Scheduled research (Sprint 10):**
+  - Migration `0004` adds `research_schedules`, `notifications`, `session_collaborators` and `session_share_links`, plus `users.email` and `research_sessions.tags`/`schedule_id`.
+  - Schedules also store `depth` (default `standard`) and `last_results` (the URLs each topic found last time, used for "N new sources"). `GET /schedules` adds `next_run`. Up to 10 topics of 200 characters; unknown sources are rejected with 422.
+  - `{topic}` in `query_template` is replaced by each topic; without it, the topic is appended.
+  - Celery Beat (new `beat` service in both compose files) sends `workers.scheduled.run_scheduled_research` at 07:00 UTC. It queues `run_schedule` for each active schedule that is due: daily after 20 h, weekly after 6 days 20 h, so a late run doesn't skip a day. Both run on the new `background` queue, which the worker now listens on.
+  - `run_schedule` claims the schedule first (sets `last_run`), so two triggers can't run it twice. It researches each topic in the worker process, tags each session `scheduled` and links it to the schedule, then sends one `knowledge_update` notification per run ("Your daily briefing is ready: …", with new sources per topic). A topic that fails is reported in the notification; the others still run.
+  - Extra: `POST /api/v1/schedules/{id}/run` (202) queues a run now; 503 if the queue is unavailable.
+  - Checked live: a run took 38 s for one topic and produced a tagged session and a notification that opens it.
+- **Notifications:** `GET /api/v1/notifications?unread=true&limit=` (newest first), `PATCH /api/v1/notifications/{id}/read` (204) and, extra, `POST /api/v1/notifications/read-all` (204). The model and API also cover the notification half of CP-4.6.2/4.6.3, ticked in Sprint 13 once suggestions exist.
+- **Analytics:** `GET /api/v1/analytics` returns the fields above in the frontend's shape, plus `knowledge_by_week` (running totals). Source performance comes from the per-source metrics saved with each turn; `circuit_breaker` state is read from Redis with a 0.5 s limit and left out if Redis is unavailable. Weeks are ISO weeks (`2026-W51`), the last 12. Measured: 1,500 turns and 1,000 entities in about 40 ms (test); about 270 ms live.
+- **Sharing:**
+  - `POST /sessions/{id}/share {role}` returns `{url, token, collaborators}`; the active link for a role is reused, so sharing twice gives the same link. `DELETE /sessions/{id}/share` turns links off (people who joined keep access). `GET /sessions/{id}/collaborators`, and `DELETE /sessions/{id}/collaborators/{user_id}` (owner, or a collaborator leaving).
+  - Opening `GET /sessions/{id}?share=<token>` signed in joins the caller with the link's role, never lowering a role they already have. Signed out, a valid link gives read-only access without joining.
+  - Viewers can read and export; editors can also add follow-ups; only the owner can rename, archive or share. No access returns 404 (so a session's existence isn't revealed); too little access returns 403.
+  - `GET /sessions` and `GET /sessions/{id}` now include `tags` and the caller's `role`; `?include_shared=true` also lists sessions shared with the caller (the web app's sidebar asks for them).
+  - The user's email is saved from the token, so collaborators can be shown by email.
+- **Agent mode (Sprint 11):**
+  - Only `depth="deep"` runs the agent (`AGENT_MODE_ENABLED`, default on); quick and standard keep the fixed pipeline. Deep runs never answer from the cache, so the agent always researches, but a deep answer with citations is stored for quick/standard lookups of the same question.
+  - The loop (`app/agents/react_loop.py`) asks the configured LLM (temperature 0.2) for the next action. A proposal that can't help (decompose twice, recall when signed out, a search already run, answering with no evidence or below 0.4 confidence while iterations remain) is replaced by a fixed strategy, which is also used when no LLM key is set: decompose → search → refine weak queries → verify the main claim → fill named gaps → answer.
+  - Limits: `AGENT_MAX_ITERATIONS` (8) and `AGENT_TIME_BUDGET_S` (150 s, checked between steps once some evidence exists). Both force an answer, with the "limited evidence" note when confidence is under 0.4.
+  - Confidence (`app/agents/evaluator.py`) blends evidence signals (relevance, source diversity, query variety, agreement, amount of evidence, numbers, past research) with a low-temperature LLM judgement (weight 0.6); without the LLM the signals alone decide. Above 0.75 the agent answers.
+  - Tools reuse the existing fan-out (`app/sources/search.py::safe_search`), ingestion, retriever and `KnowledgeMemory`. Every run is logged as `agent_tool` with params, duration and result summary, and stored in the turn's `metrics.agent.steps` (`GET /sessions/{id}` returns it). Expand results are tagged `agent-expanded`, and so is the session.
+  - Recalled passages from other sessions are ranked by keywords only when the answer is written; they aren't added to this session's vector collection.
+  - Follow-ups: the agent starts from the session's earlier passages (up to 12) and searches on the follow-up plus the last two questions, so "Which of these has the strongest evidence?" doesn't search for that sentence. Gaps from the evaluator become keyword searches.
+  - SSE: `agent_thinking`, `agent_action`, `agent_action_complete` and `agent_evaluation` (each with `agent` and `iteration`), plus the usual `status`, `source_complete`/`source_error` and `token`. `complete` adds `agent: {iterations, confidence, insufficient, tools_used, stop_reason}`. A new `planning` status starts each deep run.
+  - Measured live (NVIDIA, 5 sources): a new question took 30–48 s in 2 iterations (one search across 5 sources took 22–28 s of that); a follow-up took 18 s in 1 iteration at 0.87 confidence. The Sprint 11 target "simple query in <10 s" is not met because the source searches alone take longer; it is measured again in Sprint 14 for the Phase 4 exit gate.
 
 ---
 
@@ -2502,11 +2528,11 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Engineer | **Files:** `workers/scheduled.py`, `db/models.py` (extend) | **Duration:** 2 days
 
-- [ ] **CP-3.7.1** Add `ResearchSchedule` model: `query_template`, `topics`, `frequency` (daily/weekly), `sources`, `is_active`, `last_run`
-- [ ] **CP-3.7.2** Implement Celery Beat schedule: `run_scheduled_research` at 7 AM UTC daily
-- [ ] **CP-3.7.3** Scheduled task: for each active schedule, run research pipeline, store as tagged session, compare with previous run
-- [ ] **CP-3.7.4** API endpoints: `POST /api/v1/schedules`, `GET /api/v1/schedules`, `PATCH /api/v1/schedules/{id}`, `DELETE /api/v1/schedules/{id}`
-- [ ] **CP-3.7.5** Write tests: schedule creation, Celery Beat trigger, result storage
+- [x] **CP-3.7.1** Add `ResearchSchedule` model: `query_template`, `topics`, `frequency` (daily/weekly), `sources`, `is_active`, `last_run`
+- [x] **CP-3.7.2** Implement Celery Beat schedule: `run_scheduled_research` at 7 AM UTC daily
+- [x] **CP-3.7.3** Scheduled task: for each active schedule, run research pipeline, store as tagged session, compare with previous run
+- [x] **CP-3.7.4** API endpoints: `POST /api/v1/schedules`, `GET /api/v1/schedules`, `PATCH /api/v1/schedules/{id}`, `DELETE /api/v1/schedules/{id}`
+- [x] **CP-3.7.5** Write tests: schedule creation, Celery Beat trigger, result storage
 
 **Checkpoint Review:**
 - Users can create daily/weekly research schedules
@@ -2519,14 +2545,14 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Lead | **Files:** `api/routes/analytics.py` | **Duration:** 1 day
 
-- [ ] **CP-3.8.1** Implement `GET /api/v1/analytics` returning:
+- [x] **CP-3.8.1** Implement `GET /api/v1/analytics` returning:
   - `total_sessions`, `total_queries`, `total_entities`
   - `knowledge_graph_stats`: nodes, edges
   - `source_performance`: avg latency, success rate per source
   - `cache_stats`: hit rate, avg hit/miss latency
   - `research_by_week`: query counts over time
   - `top_entities`: most-mentioned entities
-- [ ] **CP-3.8.2** Write tests: analytics response structure validation
+- [x] **CP-3.8.2** Write tests: analytics response structure validation
 
 **Checkpoint Review:**
 - Analytics endpoint returns meaningful data within <2s
@@ -2537,10 +2563,10 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Engineer | **Duration:** 2 days
 
-- [ ] **CP-3.9.1** Add `session_collaborators` join table: `user_id`, `session_id`, `role` ("viewer" | "editor")
-- [ ] **CP-3.9.2** `POST /api/v1/sessions/{id}/share` — generate shareable link with role
-- [ ] **CP-3.9.3** Shared sessions: viewers can read, editors can add follow-up queries
-- [ ] **CP-3.9.4** Write tests: share creation, viewer access, editor access, unauthorized access blocked
+- [x] **CP-3.9.1** Add `session_collaborators` join table: `user_id`, `session_id`, `role` ("viewer" | "editor")
+- [x] **CP-3.9.2** `POST /api/v1/sessions/{id}/share` — generate shareable link with role
+- [x] **CP-3.9.3** Shared sessions: viewers can read, editors can add follow-up queries
+- [x] **CP-3.9.4** Write tests: share creation, viewer access, editor access, unauthorized access blocked
 
 **Checkpoint Review:**
 - Users can share research sessions via link
@@ -2552,14 +2578,14 @@ Where the build differs from the plan below:
 
 | # | Criteria | Status |
 |---|----------|--------|
-| 1 | All 9 goals completed and merged to `main` | [ ] |
-| 2 | Knowledge graph stores entities/relationships, grows per session | [ ] |
-| 3 | Recall queries work across sessions (<2s response) | [ ] |
-| 4 | Export to Markdown/JSON/Obsidian works | [ ] |
-| 5 | Scheduled research runs via Celery Beat | [ ] |
-| 6 | Analytics endpoint operational | [ ] |
-| 7 | Collaborative sessions with role-based access | [ ] |
-| 8 | Plugin system auto-discovers custom sources | [ ] |
+| 1 | All 9 goals completed and merged to `main` | [ ] — all 9 goals done on `backend`; merging to `main` is yours |
+| 2 | Knowledge graph stores entities/relationships, grows per session | [x] |
+| 3 | Recall queries work across sessions (<2s response) | [x] |
+| 4 | Export to Markdown/JSON/Obsidian works | [x] |
+| 5 | Scheduled research runs via Celery Beat | [x] |
+| 6 | Analytics endpoint operational | [x] |
+| 7 | Collaborative sessions with role-based access | [x] |
+| 8 | Plugin system auto-discovers custom sources | [x] |
 
 **Phase 3 Deliverable:** Full knowledge operating system — research, remember, connect, share, export, schedule.
 
@@ -2582,17 +2608,17 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Lead | **Files:** `agents/base.py`, `agents/state.py`, `agents/react_loop.py` | **Duration:** 3 days
 
-- [ ] **CP-4.1.1** Define `AgentState` model:
+- [x] **CP-4.1.1** Define `AgentState` model:
   - Fields: `session_id`, `original_query`, `current_plan`, `completed_steps`, `gathered_knowledge`, `sub_queries_generated`, `sources_searched`, `verification_results`, `iteration`, `max_iterations` (default 8), `confidence`, `status`
   - Status enum: thinking, searching, verifying, synthesizing, complete, stuck
-- [ ] **CP-4.1.2** Define `AgentStep` and `CompletedStep` models
-- [ ] **CP-4.1.3** Implement `ReActLoop` — Reason → Act → Observe → Evaluate loop:
+- [x] **CP-4.1.2** Define `AgentStep` and `CompletedStep` models
+- [x] **CP-4.1.3** Implement `ReActLoop` — Reason → Act → Observe → Evaluate loop:
   - Each iteration: LLM reasons about current state → selects next action → executes → evaluates
   - Yields `AgentEvent`s (thinking, action_complete, token) for SSE streaming
   - Available actions: decompose, search, refine, verify, expand, recall, synthesize
-- [ ] **CP-4.1.4** Agent reasoning prompt: includes available actions, current state summary, iteration budget
-- [ ] **CP-4.1.5** Iteration budget: agent MUST synthesize by `max_iterations` even if confidence is low (graceful degradation)
-- [ ] **CP-4.1.6** Write tests: simple query in 2-3 iterations, refine on poor results, max_iterations respected, state serialization
+- [x] **CP-4.1.4** Agent reasoning prompt: includes available actions, current state summary, iteration budget
+- [x] **CP-4.1.5** Iteration budget: agent MUST synthesize by `max_iterations` even if confidence is low (graceful degradation)
+- [x] **CP-4.1.6** Write tests: simple query in 2-3 iterations, refine on poor results, max_iterations respected, state serialization
 
 **Checkpoint Review:**
 - Agent autonomously decides research strategy
@@ -2605,14 +2631,14 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Engineer | **Files:** `agents/tools.py` | **Duration:** 2 days
 
-- [ ] **CP-4.2.1** Implement `AgentToolRegistry`: register, get, get_tool_descriptions
-- [ ] **CP-4.2.2** Implement `SearchTool`: wraps source adapter fan-out, agent specifies sources + queries
-- [ ] **CP-4.2.3** Implement `RefineTool`: agent rewrites failed query, runs against same sources
-- [ ] **CP-4.2.4** Implement `VerifyTool`: cross-checks specific claim against primary sources
-- [ ] **CP-4.2.5** Implement `RecallTool`: queries KnowledgeMemory for past research context
-- [ ] **CP-4.2.6** Implement `ExpandTool`: researches related topic discovered in results, tags as "agent-expanded"
-- [ ] **CP-4.2.7** Every tool execution logged with params, duration, result summary (auditable)
-- [ ] **CP-4.2.8** Write tests: each tool with mocked dependencies
+- [x] **CP-4.2.1** Implement `AgentToolRegistry`: register, get, get_tool_descriptions
+- [x] **CP-4.2.2** Implement `SearchTool`: wraps source adapter fan-out, agent specifies sources + queries
+- [x] **CP-4.2.3** Implement `RefineTool`: agent rewrites failed query, runs against same sources
+- [x] **CP-4.2.4** Implement `VerifyTool`: cross-checks specific claim against primary sources
+- [x] **CP-4.2.5** Implement `RecallTool`: queries KnowledgeMemory for past research context
+- [x] **CP-4.2.6** Implement `ExpandTool`: researches related topic discovered in results, tags as "agent-expanded"
+- [x] **CP-4.2.7** Every tool execution logged with params, duration, result summary (auditable)
+- [x] **CP-4.2.8** Write tests: each tool with mocked dependencies
 
 **Checkpoint Review:**
 - Agent actions map to real tool executions
@@ -2625,12 +2651,12 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Engineer | **Files:** `agents/evaluator.py` | **Duration:** 2 days
 
-- [ ] **CP-4.3.1** Implement `AgentEvaluator`:
+- [x] **CP-4.3.1** Implement `AgentEvaluator`:
   - **Confidence increases:** multiple sources agree, source diversity, quantitative data, past knowledge confirms
   - **Confidence decreases:** contradictions, single source type, results don't address query, <3 unique queries
-- [ ] **CP-4.3.2** Evaluation via lightweight LLM call (low temperature) assessing knowledge quality
-- [ ] **CP-4.3.3** Thresholds: >0.75 → synthesize, 0.4-0.75 → continue, <0.4 at max iterations → synthesize with "insufficient research" disclaimer
-- [ ] **CP-4.3.4** Write tests: high confidence when sources agree, low confidence on contradictions, confidence increases across iterations
+- [x] **CP-4.3.2** Evaluation via lightweight LLM call (low temperature) assessing knowledge quality
+- [x] **CP-4.3.3** Thresholds: >0.75 → synthesize, 0.4-0.75 → continue, <0.4 at max iterations → synthesize with "insufficient research" disclaimer
+- [x] **CP-4.3.4** Write tests: high confidence when sources agree, low confidence on contradictions, confidence increases across iterations
 
 **Checkpoint Review:**
 - Agent self-evaluates after each iteration

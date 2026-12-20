@@ -7,6 +7,7 @@ from typing import Any, Optional
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     DateTime,
     Float,
     ForeignKey,
@@ -62,6 +63,8 @@ class User(Base, TimestampMixin):
     external_id: Mapped[Optional[str]] = mapped_column(
         String(255), unique=True, index=True
     )
+    # From the access token's email claim; shown to people a session is shared with.
+    email: Mapped[Optional[str]] = mapped_column(String(320), nullable=True)
 
     sessions: Mapped[list["ResearchSession"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
@@ -84,6 +87,14 @@ class ResearchSession(Base, TimestampMixin):
     )
     archived_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+    # Where a session came from, e.g. "scheduled" (Sprint 10) or "proactive".
+    tags: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    schedule_id: Mapped[Optional[SAUuid]] = mapped_column(
+        SAUuid(as_uuid=True),
+        ForeignKey("research_schedules.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
 
     turns: Mapped[list["ResearchTurn"]] = relationship(
@@ -223,4 +234,112 @@ class KnowledgeEntitySession(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+
+
+# ---------------------------------------------------------------------------
+# Sprint 10: scheduled research, notifications, collaboration
+# ---------------------------------------------------------------------------
+
+SCHEDULE_FREQUENCIES = ("daily", "weekly")
+SHARE_ROLES = ("viewer", "editor")
+
+
+class ResearchSchedule(Base, TimestampMixin):
+    """A recurring research briefing: one research run per topic."""
+
+    __tablename__ = "research_schedules"
+
+    id: Mapped[SAUuid] = mapped_column(SAUuid(as_uuid=True), primary_key=True)
+    user_id: Mapped[SAUuid] = mapped_column(
+        SAUuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    # "{topic}" in the template is replaced by each topic; without it the
+    # topic is appended.
+    query_template: Mapped[str] = mapped_column(Text, nullable=False)
+    topics: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    frequency: Mapped[str] = mapped_column(String(16), default="daily", nullable=False)
+    sources: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    depth: Mapped[str] = mapped_column(String(16), default="standard", nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    last_run: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # {topic: [source urls]} from the previous run, to report what's new.
+    last_results: Mapped[dict[str, Any]] = mapped_column(
+        JSON, default=dict, nullable=False
+    )
+
+
+class Notification(Base, TimestampMixin):
+    __tablename__ = "notifications"
+
+    id: Mapped[SAUuid] = mapped_column(SAUuid(as_uuid=True), primary_key=True)
+    user_id: Mapped[SAUuid] = mapped_column(
+        SAUuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    # knowledge_update | proactive_research | contradiction_found
+    type: Mapped[str] = mapped_column(String(32), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    body: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    session_id: Mapped[Optional[SAUuid]] = mapped_column(
+        SAUuid(as_uuid=True),
+        ForeignKey("research_sessions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # Proactive suggestions (Sprint 13) link here.
+    suggestion_id: Mapped[Optional[SAUuid]] = mapped_column(
+        SAUuid(as_uuid=True), nullable=True
+    )
+    suggestion_query: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    __table_args__ = (Index("ix_notifications_user_created", "user_id", "created_at"),)
+
+
+class SessionCollaborator(Base, TimestampMixin):
+    """Someone other than the owner with access to a session."""
+
+    __tablename__ = "session_collaborators"
+
+    session_id: Mapped[SAUuid] = mapped_column(
+        SAUuid(as_uuid=True),
+        ForeignKey("research_sessions.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    user_id: Mapped[SAUuid] = mapped_column(
+        SAUuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+    role: Mapped[str] = mapped_column(String(16), nullable=False)  # viewer | editor
+
+
+class SessionShareLink(Base, TimestampMixin):
+    """A link that grants a role on a session to whoever opens it."""
+
+    __tablename__ = "session_share_links"
+
+    id: Mapped[SAUuid] = mapped_column(SAUuid(as_uuid=True), primary_key=True)
+    session_id: Mapped[SAUuid] = mapped_column(
+        SAUuid(as_uuid=True),
+        ForeignKey("research_sessions.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    token: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_by: Mapped[SAUuid] = mapped_column(
+        SAUuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )

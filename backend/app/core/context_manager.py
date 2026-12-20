@@ -7,6 +7,7 @@ summary stored on the most recent turn included in that summary.
 
 from __future__ import annotations
 
+import re
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Optional
@@ -71,6 +72,16 @@ class ContextManager:
             .order_by(ResearchTurn.created_at.asc())
         )
         return (await db.execute(stmt)).scalars().all()
+
+    @staticmethod
+    def follow_up_focus(context: str, question: str, *, max_chars: int = 400) -> str:
+        """A short, standalone version of a follow-up: the last two earlier
+        questions in *context* (as ``_format_full_context`` writes them),
+        then *question*. Good to search with and to judge relevance by;
+        "Which of these is fastest?" alone says nothing about the topic."""
+        earlier = re.findall(r"^User: (.+)$", context, flags=re.MULTILINE)
+        parts = [p.strip() for p in [*earlier[-2:], question] if p.strip()]
+        return " ".join(parts)[-max_chars:].strip()
 
     def _format_full_context(self, turns: list[ResearchTurn]) -> str:
         blocks: list[str] = []

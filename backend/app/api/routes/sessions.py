@@ -9,11 +9,17 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import desc, select
+from sqlalchemy import and_, desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.api.dependencies import get_current_user
-from app.db.models import ResearchSession, ResearchTurn
+from app.api.access import (
+    Role,
+    active_share_link,
+    join_via_share_link,
+    load_session_for,
+)
+from app.api.dependencies import get_current_user, get_optional_user
+from app.db.models import ResearchSession, ResearchTurn, SessionCollaborator
 from app.db.models import User
 from app.knowledge.graph import GraphData, KnowledgeGraph
 
@@ -44,6 +50,9 @@ class SessionListItem(BaseModel):
     id: UUID
     name: str
     status: str
+    tags: list[str] = Field(default_factory=list)
+    # The caller's role: "owner", or "viewer"/"editor" for shared sessions.
+    role: Role = "owner"
     created_at: datetime
     updated_at: datetime
 
@@ -62,6 +71,8 @@ class SessionOut(BaseModel):
     id: UUID
     name: str
     status: str
+    tags: list[str] = Field(default_factory=list)
+    role: Role = "owner"
     created_at: datetime
     updated_at: datetime
     turns: list[TurnOut]
@@ -88,9 +99,27 @@ async def list_sessions(
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
     include_archived: bool = Query(False),
+    include_shared: bool = Query(
+        False, description="Also list sessions others shared with you."
+    ),
     db: AsyncSession = Depends(_db),
 ) -> SessionListResponse:
-    stmt = select(ResearchSession).where(ResearchSession.user_id == user.id)
+    stmt = select(ResearchSession, SessionCollaborator.role).outerjoin(
+        SessionCollaborator,
+        and_(
+            SessionCollaborator.session_id == ResearchSession.id,
+            SessionCollaborator.user_id == user.id,
+        ),
+    )
+    if include_shared:
+        stmt = stmt.where(
+            or_(
+                ResearchSession.user_id == user.id,
+                SessionCollaborator.user_id == user.id,
+            )
+        )
+    else:
+        stmt = stmt.where(ResearchSession.user_id == user.id)
     if not include_archived:
         stmt = stmt.where(ResearchSession.status != "archived")
     stmt = (
@@ -99,33 +128,32 @@ async def list_sessions(
         .offset((page - 1) * per_page)
     )
 
-    rows = (await db.execute(stmt)).scalars().all()
+    rows = (await db.execute(stmt)).all()
     return SessionListResponse(
         data=[
             SessionListItem(
                 id=r.id,
                 name=r.name,
                 status=r.status,
+                tags=list(r.tags or []),
+                role=(
+                    "owner"
+                    if r.user_id == user.id
+                    else ("editor" if collab_role == "editor" else "viewer")
+                ),
                 created_at=r.created_at,
                 updated_at=r.updated_at,
             )
-            for r in rows
+            for r, collab_role in rows
         ],
         meta=PageMeta(page=page, per_page=per_page),
     )
 
 
-@router.get("/sessions/{session_id}", response_model=SessionOut)
-async def get_session(
-    session_id: UUID,
-    request: Request,
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(_db),
+async def _session_out(
+    db: AsyncSession, session: ResearchSession, role: Role
 ) -> SessionOut:
-    session = await db.get(ResearchSession, session_id)
-    if session is None or session.user_id != user.id:
-        raise HTTPException(status_code=404, detail="Session not found")
-
+    session_id = session.id
     turns_stmt = (
         select(ResearchTurn)
         .where(ResearchTurn.session_id == session_id)
@@ -137,6 +165,8 @@ async def get_session(
         id=session.id,
         name=session.name,
         status=session.status,
+        tags=list(session.tags or []),
+        role=role,
         created_at=session.created_at,
         updated_at=session.updated_at,
         turns=[
@@ -154,6 +184,42 @@ async def get_session(
     )
 
 
+@router.get("/sessions/{session_id}", response_model=SessionOut)
+async def get_session(
+    session_id: UUID,
+    request: Request,
+    share: str | None = Query(
+        None,
+        max_length=128,
+        description="Share-link token. Signed-in callers join the session with "
+        "the link's role; signed-out callers can read it.",
+    ),
+    user: User | None = Depends(get_optional_user),
+    db: AsyncSession = Depends(_db),
+) -> SessionOut:
+    link = await active_share_link(db, session_id, share) if share else None
+    session = await db.get(ResearchSession, session_id) if link else None
+
+    if user is None:
+        if link is None or session is None:
+            if share:
+                raise HTTPException(status_code=404, detail="Session not found")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Not authenticated",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        # Reading only: changing a session needs an account.
+        return await _session_out(db, session, "viewer")
+
+    if link is not None and session is not None:
+        role = await join_via_share_link(db, session, user, link)
+        return await _session_out(db, session, role)
+
+    session, role = await load_session_for(db, session_id, user, "viewer")
+    return await _session_out(db, session, role)
+
+
 @router.patch("/sessions/{session_id}", response_model=SessionOut)
 async def rename_session(
     session_id: UUID,
@@ -162,15 +228,13 @@ async def rename_session(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(_db),
 ) -> SessionOut:
-    session = await db.get(ResearchSession, session_id)
-    if session is None or session.user_id != user.id:
-        raise HTTPException(status_code=404, detail="Session not found")
+    session, _ = await load_session_for(db, session_id, user, "owner")
 
     session.name = body.name
     session.updated_at = _utcnow()
     await db.commit()
     await db.refresh(session)
-    return await get_session(session_id=session_id, request=request, user=user, db=db)
+    return await _session_out(db, session, "owner")
 
 
 @router.delete("/sessions/{session_id}", status_code=204)
@@ -180,9 +244,7 @@ async def archive_session(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(_db),
 ) -> None:
-    session = await db.get(ResearchSession, session_id)
-    if session is None or session.user_id != user.id:
-        raise HTTPException(status_code=404, detail="Session not found")
+    session, _ = await load_session_for(db, session_id, user, "owner")
 
     session.status = "archived"
     session.archived_at = _utcnow()
@@ -200,9 +262,11 @@ async def session_graph(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(_db),
 ) -> GraphData:
-    """Entities and relationships extracted from one research session."""
-    session = await db.get(ResearchSession, session_id)
-    if session is None or session.user_id != user.id:
-        raise HTTPException(status_code=404, detail="Session not found")
+    """Entities and relationships extracted from one research session.
+
+    Collaborators see the owner's graph for the session."""
+    session, _ = await load_session_for(db, session_id, user, "viewer")
+    if session.user_id is None:
+        return GraphData(nodes=[], edges=[])
     graph = KnowledgeGraph(_require_sessionmaker(request))
-    return await graph.get_session_graph(user_id=user.id, session_id=session_id)
+    return await graph.get_session_graph(user_id=session.user_id, session_id=session_id)

@@ -47,7 +47,17 @@ def _extract_bearer_token(authorization: Optional[str]) -> Optional[str]:
     return parts[1].strip()
 
 
-async def _get_or_create_user(*, db: AsyncSession, external_id: str) -> User:
+def _email_claim(payload: dict) -> Optional[str]:
+    email = payload.get("email")
+    if not isinstance(email, str):
+        return None
+    email = email.strip()
+    return email[:320] if email else None
+
+
+async def _get_or_create_user(
+    *, db: AsyncSession, external_id: str, email: Optional[str] = None
+) -> User:
     ext = (external_id or "").strip()
     if not ext:
         raise _unauthorized("Token missing 'sub' claim")
@@ -56,10 +66,17 @@ async def _get_or_create_user(*, db: AsyncSession, external_id: str) -> User:
         await db.execute(select(User).where(User.external_id == ext))
     ).scalar_one_or_none()
     if existing is not None:
+        # Keep the email current (shown to collaborators on shared sessions).
+        if email and existing.email != email:
+            existing.email = email
+            existing.updated_at = datetime.now(timezone.utc)
+            await db.commit()
         return existing
 
     now = datetime.now(timezone.utc)
-    user = User(id=uuid.uuid4(), external_id=ext, created_at=now, updated_at=now)
+    user = User(
+        id=uuid.uuid4(), external_id=ext, email=email, created_at=now, updated_at=now
+    )
     db.add(user)
     try:
         await db.commit()
@@ -88,7 +105,9 @@ async def get_current_user(
 
     sub = payload.get("sub")
     user = await _get_or_create_user(
-        db=db, external_id=str(sub) if sub is not None else ""
+        db=db,
+        external_id=str(sub) if sub is not None else "",
+        email=_email_claim(payload),
     )
     annotate_trace(user_id=str(user.id))
     return user
@@ -109,7 +128,9 @@ async def get_optional_user(
 
         sub = payload.get("sub")
         user = await _get_or_create_user(
-            db=db, external_id=str(sub) if sub is not None else ""
+            db=db,
+            external_id=str(sub) if sub is not None else "",
+            email=_email_claim(payload),
         )
         annotate_trace(user_id=str(user.id))
         return user

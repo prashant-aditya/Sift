@@ -50,7 +50,7 @@ services:
         "workers.celery_app.celery_app",
         "worker",
         "-Q",
-        "search,ingestion",
+        "search,ingestion,background",
         "--loglevel=info",
       ]
     restart: "no"
@@ -61,6 +61,18 @@ services:
       # LLM tracing; both services write to ./logs through the .:/app mount.
       - APP_ENV=development
       - TRACE_LOG_DIR=/app/logs
+    depends_on:
+      - redis
+
+  beat:
+    container_name: sift-beat-dev
+    volumes:
+      - .:/app
+    restart: "no"
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+      - APP_ENV=development
     depends_on:
       - redis
 
