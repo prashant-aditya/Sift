@@ -2354,6 +2354,16 @@ Where the build differs from the plan below:
   - Viewers can read and export; editors can also add follow-ups; only the owner can rename, archive or share. No access returns 404 (so a session's existence isn't revealed); too little access returns 403.
   - `GET /sessions` and `GET /sessions/{id}` now include `tags` and the caller's `role`; `?include_shared=true` also lists sessions shared with the caller (the web app's sidebar asks for them).
   - The user's email is saved from the token, so collaborators can be shown by email.
+- **Agent mode (Sprint 11):**
+  - Only `depth="deep"` runs the agent (`AGENT_MODE_ENABLED`, default on); quick and standard keep the fixed pipeline. Deep runs never answer from the cache, so the agent always researches, but a deep answer with citations is stored for quick/standard lookups of the same question.
+  - The loop (`app/agents/react_loop.py`) asks the configured LLM (temperature 0.2) for the next action. A proposal that can't help (decompose twice, recall when signed out, a search already run, answering with no evidence or below 0.4 confidence while iterations remain) is replaced by a fixed strategy, which is also used when no LLM key is set: decompose → search → refine weak queries → verify the main claim → fill named gaps → answer.
+  - Limits: `AGENT_MAX_ITERATIONS` (8) and `AGENT_TIME_BUDGET_S` (150 s, checked between steps once some evidence exists). Both force an answer, with the "limited evidence" note when confidence is under 0.4.
+  - Confidence (`app/agents/evaluator.py`) blends evidence signals (relevance, source diversity, query variety, agreement, amount of evidence, numbers, past research) with a low-temperature LLM judgement (weight 0.6); without the LLM the signals alone decide. Above 0.75 the agent answers.
+  - Tools reuse the existing fan-out (`app/sources/search.py::safe_search`), ingestion, retriever and `KnowledgeMemory`. Every run is logged as `agent_tool` with params, duration and result summary, and stored in the turn's `metrics.agent.steps` (`GET /sessions/{id}` returns it). Expand results are tagged `agent-expanded`, and so is the session.
+  - Recalled passages from other sessions are ranked by keywords only when the answer is written; they aren't added to this session's vector collection.
+  - Follow-ups: the agent starts from the session's earlier passages (up to 12) and searches on the follow-up plus the last two questions, so "Which of these has the strongest evidence?" doesn't search for that sentence. Gaps from the evaluator become keyword searches.
+  - SSE: `agent_thinking`, `agent_action`, `agent_action_complete` and `agent_evaluation` (each with `agent` and `iteration`), plus the usual `status`, `source_complete`/`source_error` and `token`. `complete` adds `agent: {iterations, confidence, insufficient, tools_used, stop_reason}`. A new `planning` status starts each deep run.
+  - Measured live (NVIDIA, 5 sources): a new question took 30–48 s in 2 iterations (one search across 5 sources took 22–28 s of that); a follow-up took 18 s in 1 iteration at 0.87 confidence. The Sprint 11 target "simple query in <10 s" is not met because the source searches alone take longer; it is measured again in Sprint 14 for the Phase 4 exit gate.
 
 ---
 
@@ -2598,17 +2608,17 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Lead | **Files:** `agents/base.py`, `agents/state.py`, `agents/react_loop.py` | **Duration:** 3 days
 
-- [ ] **CP-4.1.1** Define `AgentState` model:
+- [x] **CP-4.1.1** Define `AgentState` model:
   - Fields: `session_id`, `original_query`, `current_plan`, `completed_steps`, `gathered_knowledge`, `sub_queries_generated`, `sources_searched`, `verification_results`, `iteration`, `max_iterations` (default 8), `confidence`, `status`
   - Status enum: thinking, searching, verifying, synthesizing, complete, stuck
-- [ ] **CP-4.1.2** Define `AgentStep` and `CompletedStep` models
-- [ ] **CP-4.1.3** Implement `ReActLoop` — Reason → Act → Observe → Evaluate loop:
+- [x] **CP-4.1.2** Define `AgentStep` and `CompletedStep` models
+- [x] **CP-4.1.3** Implement `ReActLoop` — Reason → Act → Observe → Evaluate loop:
   - Each iteration: LLM reasons about current state → selects next action → executes → evaluates
   - Yields `AgentEvent`s (thinking, action_complete, token) for SSE streaming
   - Available actions: decompose, search, refine, verify, expand, recall, synthesize
-- [ ] **CP-4.1.4** Agent reasoning prompt: includes available actions, current state summary, iteration budget
-- [ ] **CP-4.1.5** Iteration budget: agent MUST synthesize by `max_iterations` even if confidence is low (graceful degradation)
-- [ ] **CP-4.1.6** Write tests: simple query in 2-3 iterations, refine on poor results, max_iterations respected, state serialization
+- [x] **CP-4.1.4** Agent reasoning prompt: includes available actions, current state summary, iteration budget
+- [x] **CP-4.1.5** Iteration budget: agent MUST synthesize by `max_iterations` even if confidence is low (graceful degradation)
+- [x] **CP-4.1.6** Write tests: simple query in 2-3 iterations, refine on poor results, max_iterations respected, state serialization
 
 **Checkpoint Review:**
 - Agent autonomously decides research strategy
@@ -2621,14 +2631,14 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Engineer | **Files:** `agents/tools.py` | **Duration:** 2 days
 
-- [ ] **CP-4.2.1** Implement `AgentToolRegistry`: register, get, get_tool_descriptions
-- [ ] **CP-4.2.2** Implement `SearchTool`: wraps source adapter fan-out, agent specifies sources + queries
-- [ ] **CP-4.2.3** Implement `RefineTool`: agent rewrites failed query, runs against same sources
-- [ ] **CP-4.2.4** Implement `VerifyTool`: cross-checks specific claim against primary sources
-- [ ] **CP-4.2.5** Implement `RecallTool`: queries KnowledgeMemory for past research context
-- [ ] **CP-4.2.6** Implement `ExpandTool`: researches related topic discovered in results, tags as "agent-expanded"
-- [ ] **CP-4.2.7** Every tool execution logged with params, duration, result summary (auditable)
-- [ ] **CP-4.2.8** Write tests: each tool with mocked dependencies
+- [x] **CP-4.2.1** Implement `AgentToolRegistry`: register, get, get_tool_descriptions
+- [x] **CP-4.2.2** Implement `SearchTool`: wraps source adapter fan-out, agent specifies sources + queries
+- [x] **CP-4.2.3** Implement `RefineTool`: agent rewrites failed query, runs against same sources
+- [x] **CP-4.2.4** Implement `VerifyTool`: cross-checks specific claim against primary sources
+- [x] **CP-4.2.5** Implement `RecallTool`: queries KnowledgeMemory for past research context
+- [x] **CP-4.2.6** Implement `ExpandTool`: researches related topic discovered in results, tags as "agent-expanded"
+- [x] **CP-4.2.7** Every tool execution logged with params, duration, result summary (auditable)
+- [x] **CP-4.2.8** Write tests: each tool with mocked dependencies
 
 **Checkpoint Review:**
 - Agent actions map to real tool executions
@@ -2641,12 +2651,12 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Engineer | **Files:** `agents/evaluator.py` | **Duration:** 2 days
 
-- [ ] **CP-4.3.1** Implement `AgentEvaluator`:
+- [x] **CP-4.3.1** Implement `AgentEvaluator`:
   - **Confidence increases:** multiple sources agree, source diversity, quantitative data, past knowledge confirms
   - **Confidence decreases:** contradictions, single source type, results don't address query, <3 unique queries
-- [ ] **CP-4.3.2** Evaluation via lightweight LLM call (low temperature) assessing knowledge quality
-- [ ] **CP-4.3.3** Thresholds: >0.75 → synthesize, 0.4-0.75 → continue, <0.4 at max iterations → synthesize with "insufficient research" disclaimer
-- [ ] **CP-4.3.4** Write tests: high confidence when sources agree, low confidence on contradictions, confidence increases across iterations
+- [x] **CP-4.3.2** Evaluation via lightweight LLM call (low temperature) assessing knowledge quality
+- [x] **CP-4.3.3** Thresholds: >0.75 → synthesize, 0.4-0.75 → continue, <0.4 at max iterations → synthesize with "insufficient research" disclaimer
+- [x] **CP-4.3.4** Write tests: high confidence when sources agree, low confidence on contradictions, confidence increases across iterations
 
 **Checkpoint Review:**
 - Agent self-evaluates after each iteration

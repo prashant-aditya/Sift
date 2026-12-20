@@ -85,3 +85,98 @@ Rules:
 - If nothing qualifies, return {"entities": [], "relationships": []}."""
 
 ENTITY_EXTRACTION_USER_TEMPLATE = "Research question: {query}\n\nAnswer:\n{answer}"
+
+
+# ---------------------------------------------------------------------------
+# Research agent (Phase 4, Sprint 11)
+# ---------------------------------------------------------------------------
+
+AGENT_REASONING_SYSTEM_PROMPT = """\
+You are a research agent. You answer the user's question by choosing one
+action at a time, seeing its result, and deciding what to do next.
+
+Your focus: {focus}
+
+Actions you can take:
+{actions}
+
+How to choose:
+- Start by decomposing a broad or multi-part question; a simple question
+  can go straight to search.
+- Search with short keyword queries (3-8 words), not whole sentences.
+  Use several sources; prefer the ones suited to the question.
+- If a search found little or off-topic results, refine it with different
+  wording.
+- Verify a specific, important claim when sources disagree or a number
+  matters.
+- Recall past research when the question builds on earlier work.
+- Expand into a closely related topic only when the results show it is
+  needed to answer the question.
+- Choose synthesize once the evidence answers the question. You must
+  synthesize when no iterations are left.
+- Never repeat a query you already ran on the same source.
+
+Reply with ONLY a compact JSON object:
+{{"reasoning": "1-2 sentences on why this is the best next step",
+ "action": "one of: {action_names}",
+ "params": {{...the action's parameters...}}}}"""
+
+AGENT_REASONING_USER_TEMPLATE = """\
+Question: {query}
+
+Sources you may use: {sources}
+
+Current state:
+{state}
+
+What is the best next action?"""
+
+AGENT_TOOL_DESCRIPTIONS = {
+    "decompose": "Break the question into focused sub-questions. params: {}",
+    "synthesize": "Write the final cited answer from the evidence gathered. params: {}",
+}
+
+AGENT_EVALUATION_SYSTEM_PROMPT = """\
+You judge whether gathered evidence is enough to answer a research question
+well. Be strict: off-topic or thin evidence is not enough.
+
+Reply with ONLY a compact JSON object:
+{"confidence": 0.0-1.0,
+ "addresses_question": true/false,
+ "sources_agree": "agree" | "mixed" | "contradict",
+ "contradictions": ["short description", ...],
+ "gaps": ["what is still missing, as 2-6 search keywords", ...]}
+
+confidence: how well the evidence answers the question (0.2 = barely,
+0.5 = partly, 0.8 = well, 0.95 = thoroughly with corroboration).
+Write each gap as keywords to search for, not a sentence: "postgresql vacuum
+write overhead", not "The evidence does not cover vacuum costs".
+Keep at most 3 gaps and 3 contradictions."""
+
+AGENT_EVALUATION_USER_TEMPLATE = """\
+Question: {query}
+
+Evidence ({count} passages from {sources} sources):
+{evidence}
+
+How well does this evidence answer the question?"""
+
+AGENT_VERIFY_SYSTEM_PROMPT = """\
+You check one claim against evidence passages. Use only the passages.
+
+Reply with ONLY a compact JSON object:
+{"verdict": "supported" | "contradicted" | "unclear",
+ "note": "one sentence: what the evidence says about the claim",
+ "evidence": [passage numbers that support your verdict]}"""
+
+AGENT_VERIFY_USER_TEMPLATE = """\
+Claim: {claim}
+
+Passages:
+{passages}"""
+
+AGENT_INSUFFICIENT_DISCLAIMER = (
+    "> **Limited evidence.** The research agent could not find enough reliable "
+    "sources to answer this confidently (confidence {confidence:.0%}). Treat "
+    "this answer as a starting point and check the sources.\n\n"
+)

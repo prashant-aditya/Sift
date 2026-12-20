@@ -36,8 +36,9 @@ from app.ingestion.pipeline import IngestionPipeline
 from app.observability import annotate, annotate_trace, set_summary, span, traced
 from app.retrieval.dense import DenseRetriever
 from app.retrieval.hybrid_retriever import HybridRetriever
-from app.sources.base import SourceAdapter, SourceError, SourceResult
+from app.sources.base import SourceAdapter, SourceResult
 from app.sources.registry import SourceRegistry
+from app.sources.search import safe_search
 
 logger = logging.getLogger(__name__)
 
@@ -180,8 +181,15 @@ class ResearchOrchestrator:
         cache: ResearchCache | None = None,
         db_sessionmaker: Any | None = None,
         knowledge_updater: Any | None = None,
+        agent_llm: Any | None = None,
+        agent_memory: Any | None = None,
     ) -> None:
         self._knowledge_updater = knowledge_updater
+        # Deep research (the ReAct agent): its reasoning model and the
+        # cross-session memory its recall tool reads. Built on first use
+        # when not given.
+        self._agent_llm = agent_llm
+        self._agent_memory = agent_memory
         # In-process knowledge updates still running (fallback when Celery is
         # unavailable); held so they are not garbage-collected mid-flight.
         self._background_tasks: set[asyncio.Task[Any]] = set()
@@ -454,6 +462,21 @@ class ResearchOrchestrator:
         # span's inputs).
         annotate_trace(session_id=session_id, depth=depth, query=str(query or "")[:160])
         set_summary(depth=depth, cached=False)
+
+        # Deep research: the agent plans, searches, checks and decides when
+        # to answer. It always researches afresh (no cached answers).
+        if depth == "deep" and get_settings().agent_mode_enabled:
+            async for ev in self._run_agent_pipeline(
+                session_id=session_id,
+                query=query,
+                pipeline_query=pipeline_query,
+                sources=sources,
+                enable_cache=enable_cache,
+                user_id=user_id,
+                start=start,
+            ):
+                yield ev
+            return
 
         # --- Cache check (Tier 1) ---
         if enable_cache and self._cache is not None:
@@ -780,6 +803,243 @@ class ResearchOrchestrator:
                     flat_results=flat_results,
                 )
 
+    # ------------------------------------------------------------------
+    # Deep research: the ReAct agent
+    # ------------------------------------------------------------------
+
+    def _agent_reasoner(self) -> Any | None:
+        """The agent's reasoning model: the injected one, else an
+        ``LLMClient`` when the configured provider has a key (without one
+        the agent follows its fixed strategy)."""
+        if self._agent_llm is None:
+            settings = get_settings()
+            provider = (settings.llm_provider or "google").lower()
+            key = (
+                settings.nvidia_api_key
+                if provider == "nvidia"
+                else settings.google_api_key
+            )
+            if key:
+                from app.core.llm import LLMClient
+
+                self._agent_llm = LLMClient()
+        return self._agent_llm
+
+    def _agent_recall(self, user_id: UUID | None) -> Any | None:
+        """Cross-session memory for the recall tool; signed-in runs only."""
+        if user_id is None:
+            return None
+        if self._agent_memory is None and self._db_sessionmaker is not None:
+            from app.knowledge.graph import KnowledgeGraph
+            from app.knowledge.memory import KnowledgeMemory
+
+            self._agent_memory = KnowledgeMemory(
+                self._db_sessionmaker,
+                self._vector_store,
+                self._embedder,
+                KnowledgeGraph(self._db_sessionmaker),
+            )
+        return self._agent_memory
+
+    @traced("agent_pipeline", inputs=("query",), output=False)
+    async def _run_agent_pipeline(
+        self,
+        *,
+        session_id: str,
+        query: str,
+        pipeline_query: str,
+        sources: Optional[list[str]],
+        enable_cache: bool,
+        user_id: UUID | None,
+        start: float,
+    ) -> AsyncGenerator[dict[str, str], None]:
+        from app.agents.evaluator import AgentEvaluator
+        from app.agents.react_loop import ReActLoop
+        from app.agents.state import AGENT_EXPANDED_TAG, AgentState
+        from app.agents.tools import AgentToolRegistry, ResearchEnv
+
+        settings = get_settings()
+        config = DEPTH_CONFIG["deep"]
+        set_summary(agent=True)
+        yield _sse_event("status", {"phase": "planning", "session_id": session_id})
+
+        llm = self._agent_reasoner()
+        env = ResearchEnv(
+            session_id=session_id,
+            source_registry=self._source_registry,
+            ingestion=self._ingestion_pipeline,
+            vector_store=self._vector_store,
+            max_results=config["max_results_per_source"],
+            allowed_sources=sources,
+            memory=self._agent_recall(user_id),
+            user_id=user_id,
+            llm=llm,
+        )
+        allowed = {a.name for a in env.available_adapters()}
+        for name, reason in self._unavailable_requested(sources):
+            if name not in allowed:
+                yield _sse_event("source_error", {"source": name, "error": reason})
+
+        if not allowed:
+            set_summary(sources_used=0, no_sources=True)
+            await self._persist_turn(
+                session_id=session_id,
+                user_id=user_id,
+                query=query,
+                answer="",
+                citations=[],
+                metrics={
+                    "depth": "deep",
+                    "cached": False,
+                    "agent_mode": True,
+                    "sources_used": 0,
+                    "errors": ["No available sources"],
+                    "duration_ms": int((time.perf_counter() - start) * 1000),
+                },
+            )
+            yield _sse_event(
+                "complete",
+                {
+                    "session_id": session_id,
+                    "sources_used": 0,
+                    "citations": [],
+                    "errors": ["No available sources"],
+                },
+            )
+            return
+
+        state = AgentState(
+            session_id=session_id,
+            original_query=query,
+            context_query=pipeline_query if pipeline_query != query else None,
+            user_id=user_id,
+            max_iterations=max(1, settings.agent_max_iterations),
+        )
+        if pipeline_query != query:
+            # A follow-up: plan around the earlier questions, and start from
+            # what the session's earlier turns already found.
+            from app.core.context_manager import ContextManager
+
+            state.focus_query = ContextManager.follow_up_focus(pipeline_query, query)
+            prior = await self._prior_passages(session_id, state.topic)
+            state.gathered_knowledge = prior
+            state.prior_count = len(prior)
+            annotate(prior_passages=len(prior))
+        loop = ReActLoop(
+            registry=AgentToolRegistry.default(),
+            evaluator=AgentEvaluator(llm),
+            retriever=self._retriever,
+            synthesizer=self._synthesizer,
+            llm=llm,
+            query_analyzer=self._query_analyzer,
+            retrieval_top_k=config["retrieval_top_k"],
+            time_budget_s=settings.agent_time_budget_s or None,
+        )
+
+        full_answer = ""
+        async for event in loop.run(state, env):
+            if event.type == "token":
+                full_answer += str(event.data.get("content") or "")
+            yield event.to_sse()
+
+        citations = _build_frontend_citations(loop.relevant)
+        sources_used = env.results_total
+        set_summary(
+            sources_used=sources_used,
+            chunks=len(state.gathered_knowledge),
+            citations=len(citations),
+            answer_chars=len(full_answer),
+            source_errors=len(env.errors),
+            iterations=state.iteration,
+            confidence=state.confidence,
+        )
+        complete_data: dict[str, Any] = {
+            "session_id": session_id,
+            "sources_used": sources_used,
+            "citations": citations,
+            "agent": {
+                "iterations": state.iteration,
+                "confidence": round(state.confidence, 3),
+                "insufficient": state.insufficient,
+                "tools_used": state.tools_used(),
+                "stop_reason": loop.stop_reason,
+            },
+        }
+        if env.errors:
+            complete_data["errors"] = env.errors
+        yield _sse_event("complete", complete_data)
+
+        turn_id = await self._persist_turn(
+            session_id=session_id,
+            user_id=user_id,
+            query=query,
+            answer=full_answer,
+            citations=citations,
+            metrics={
+                "depth": "deep",
+                "cached": False,
+                "agent_mode": True,
+                "sources_used": sources_used,
+                "chunks_count": len(state.gathered_knowledge),
+                "errors": env.errors or None,
+                "sources": env.source_stats or None,
+                "duration_ms": int((time.perf_counter() - start) * 1000),
+                "pipeline_query_augmented": pipeline_query != query,
+                "agent": state.audit() | {"stop_reason": loop.stop_reason},
+            },
+        )
+        if state.expanded_topics:
+            await self._tag_session(session_id, AGENT_EXPANDED_TAG)
+        self._schedule_knowledge_update(
+            turn_id=turn_id,
+            user_id=user_id,
+            session_id=session_id,
+            query=query,
+            answer=full_answer,
+        )
+        if enable_cache and self._cache is not None and full_answer and citations:
+            with span("cache_store"):
+                await self._store_cache(
+                    query_hash=ResearchCache.hash_query(pipeline_query),
+                    answer=full_answer,
+                    citations=citations,
+                    sources_used=sources_used,
+                    source_errors=env.errors,
+                    flat_results=[],
+                )
+
+    async def _prior_passages(
+        self, session_id: str, query: str, limit: int = 12
+    ) -> list[Chunk]:
+        """The session's stored passages most about *query* (best effort)."""
+        dense = getattr(self._retriever, "dense", None)
+        if dense is None:
+            return []
+        try:
+            hits = await dense.retrieve(query=query, session_id=session_id, top_k=limit)
+        except Exception:
+            logger.exception("Agent: loading the session's passages failed")
+            return []
+        return [h.chunk for h in hits]
+
+    async def _tag_session(self, session_id: str, tag: str) -> None:
+        """Add *tag* to a saved session's tags (best effort)."""
+        if self._db_sessionmaker is None:
+            return
+        try:
+            from app.db.models import ResearchSession
+
+            async with self._db_sessionmaker() as db:
+                session = await db.get(ResearchSession, UUID(session_id))
+                if session is None:
+                    return
+                tags = list(session.tags or [])
+                if tag not in tags:
+                    session.tags = [*tags, tag]
+                    await db.commit()
+        except Exception:
+            logger.exception("Failed to tag session %s", session_id)
+
     async def _store_cache(
         self,
         *,
@@ -968,47 +1228,8 @@ class ResearchOrchestrator:
             sources_used=sources_used,
         )
 
-    @staticmethod
-    async def _safe_search(
-        adapter: SourceAdapter,
-        query: str,
-        max_results: int,
-    ) -> dict[str, Any]:
-        """Run one adapter search; never raises.
-
-        Returns ``{"source", "results", "error", "latency_ms"}``.  A
-        :class:`SourceError` (blocked, rate-limited, timed out) becomes its
-        short message; anything else is logged with a stack trace.
-        """
-        started = time.perf_counter()
-        with span(
-            f"search:{adapter.name}",
-            inputs={"query": query, "max_results": max_results},
-        ) as step:
-            try:
-                results = await adapter.search(query, max_results=max_results)
-            except SourceError as exc:
-                step.set_error(exc)
-                logger.warning("Source '%s' failed: %s", adapter.name, exc)
-                error: str | None = str(exc) or "failed"
-                results = []
-            except Exception as exc:
-                step.set_error(exc)
-                logger.exception(
-                    "Source '%s' crashed for query '%s'", adapter.name, query
-                )
-                error = str(exc) or type(exc).__name__
-                results = []
-            else:
-                error = None
-                step.set_attr(results=len(results))
-                step.set_output(titles=[r.title for r in results])
-            return {
-                "source": adapter.name,
-                "results": results,
-                "error": error,
-                "latency_ms": int((time.perf_counter() - started) * 1000),
-            }
+    # One source search that never raises (shared with the agent tools).
+    _safe_search = staticmethod(safe_search)
 
 
 def _header_outcomes(async_result: Any) -> list[dict[str, Any]] | None:

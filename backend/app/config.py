@@ -65,9 +65,13 @@ class Settings(BaseSettings):
     llm_first_token_timeout_s: float = 60.0
     llm_stream_idle_timeout_s: float = 30.0
     llm_request_timeout_s: float = 90.0
-    # Deep-mode agents: the ReAct iteration budget, and how long the
+    # Deep-mode agents: "deep" research runs the ReAct agent (off: the fixed
+    # pipeline, like the other depths). The iteration budget, the time after
+    # which the agent stops researching and answers, and how long the
     # coordinator waits for each specialist agent.
+    agent_mode_enabled: bool = True
     agent_max_iterations: int = 8
+    agent_time_budget_s: float = 150.0
     agent_specialist_timeout_s: int = 45
 
     model_config = SettingsConfigDict(
