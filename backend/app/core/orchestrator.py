@@ -853,10 +853,9 @@ class ResearchOrchestrator:
         user_id: UUID | None,
         start: float,
     ) -> AsyncGenerator[dict[str, str], None]:
-        from app.agents.evaluator import AgentEvaluator
-        from app.agents.react_loop import ReActLoop
+        from app.agents.coordinator import ResearchCoordinator
         from app.agents.state import AGENT_EXPANDED_TAG, AgentState
-        from app.agents.tools import AgentToolRegistry, ResearchEnv
+        from app.agents.tools import ResearchEnv
 
         settings = get_settings()
         config = DEPTH_CONFIG["deep"]
@@ -925,50 +924,36 @@ class ResearchOrchestrator:
             state.gathered_knowledge = prior
             state.prior_count = len(prior)
             annotate(prior_passages=len(prior))
-        loop = ReActLoop(
-            registry=AgentToolRegistry.default(),
-            evaluator=AgentEvaluator(llm),
-            retriever=self._retriever,
-            synthesizer=self._synthesizer,
-            llm=llm,
-            query_analyzer=self._query_analyzer,
-            retrieval_top_k=config["retrieval_top_k"],
+        coordinator = ResearchCoordinator(
+            deps=self.agent_deps(user_id, llm=llm),
+            dispatcher=self._specialist_dispatcher(user_id, llm=llm),
+            max_iterations=state.max_iterations,
             time_budget_s=settings.agent_time_budget_s or None,
+            specialist_timeout_s=settings.agent_specialist_timeout_s,
+            multi_agent=settings.agent_multi_enabled,
         )
 
         full_answer = ""
-        async for event in loop.run(state, env):
+        async for event in coordinator.run(state, env):
             if event.type == "token":
                 full_answer += str(event.data.get("content") or "")
             yield event.to_sse()
 
-        citations = _build_frontend_citations(loop.relevant)
-        sources_used = env.results_total
+        citations = _build_frontend_citations(coordinator.relevant)
+        sources_used = coordinator.results_total
+        errors = coordinator.errors
         set_summary(
             sources_used=sources_used,
             chunks=len(state.gathered_knowledge),
             citations=len(citations),
             answer_chars=len(full_answer),
-            source_errors=len(env.errors),
-            iterations=state.iteration,
-            confidence=state.confidence,
+            source_errors=len(errors),
+            iterations=coordinator.total_steps(),
+            confidence=coordinator.confidence,
+            agent_mode=coordinator.mode,
         )
-        complete_data: dict[str, Any] = {
-            "session_id": session_id,
-            "sources_used": sources_used,
-            "citations": citations,
-            "agent": {
-                "iterations": state.iteration,
-                "confidence": round(state.confidence, 3),
-                "insufficient": state.insufficient,
-                "tools_used": state.tools_used(),
-                "stop_reason": loop.stop_reason,
-            },
-        }
-        if env.errors:
-            complete_data["errors"] = env.errors
-        yield _sse_event("complete", complete_data)
 
+        # Saved first, so `complete` can carry the turn's id (for its trace).
         turn_id = await self._persist_turn(
             session_id=session_id,
             user_id=user_id,
@@ -981,14 +966,30 @@ class ResearchOrchestrator:
                 "agent_mode": True,
                 "sources_used": sources_used,
                 "chunks_count": len(state.gathered_knowledge),
-                "errors": env.errors or None,
-                "sources": env.source_stats or None,
+                "errors": errors or None,
+                "sources": coordinator.source_stats or None,
                 "duration_ms": int((time.perf_counter() - start) * 1000),
                 "pipeline_query_augmented": pipeline_query != query,
-                "agent": state.audit() | {"stop_reason": loop.stop_reason},
+                "agent": coordinator.audit(),
             },
         )
-        if state.expanded_topics:
+        if turn_id is not None:
+            await self._store_agent_traces(
+                session_id, turn_id, coordinator.trace_rows(citations)
+            )
+
+        complete_data: dict[str, Any] = {
+            "session_id": session_id,
+            "turn_id": turn_id,
+            "sources_used": sources_used,
+            "citations": citations,
+            "agent": coordinator.summary(),
+        }
+        if errors:
+            complete_data["errors"] = errors
+        yield _sse_event("complete", complete_data)
+
+        if coordinator.expanded_topics:
             await self._tag_session(session_id, AGENT_EXPANDED_TAG)
         self._schedule_knowledge_update(
             turn_id=turn_id,
@@ -1004,9 +1005,60 @@ class ResearchOrchestrator:
                     answer=full_answer,
                     citations=citations,
                     sources_used=sources_used,
-                    source_errors=env.errors,
+                    source_errors=errors,
                     flat_results=[],
                 )
+
+    def agent_deps(self, user_id: UUID | None, *, llm: Any = None) -> Any:
+        """What research agents need from this pipeline (``AgentDeps``)."""
+        from app.agents.specialists import AgentDeps
+
+        config = DEPTH_CONFIG["deep"]
+        return AgentDeps(
+            source_registry=self._source_registry,
+            ingestion=self._ingestion_pipeline,
+            vector_store=self._vector_store,
+            retriever=self._retriever,
+            synthesizer=self._synthesizer,
+            query_analyzer=self._query_analyzer,
+            llm=llm if llm is not None else self._agent_reasoner(),
+            memory=self._agent_recall(user_id),
+            max_results=config["max_results_per_source"],
+            retrieval_top_k=config["retrieval_top_k"],
+        )
+
+    def _specialist_dispatcher(self, user_id: UUID | None, *, llm: Any = None) -> Any:
+        """Celery workers when this process queues tasks (the API), else
+        in-process (tests, and Celery tasks themselves, which must not wait
+        on further tasks)."""
+        from app.agents.coordinator import CeleryDispatcher, LocalDispatcher
+        from app.agents.events import RedisRelay
+
+        local = LocalDispatcher(self.agent_deps(user_id, llm=llm))
+        if self._celery_app is None:
+            return local
+        return CeleryDispatcher(
+            self._celery_app, RedisRelay(get_settings().redis_url), local
+        )
+
+    async def _store_agent_traces(
+        self, session_id: str, turn_id: str, rows: list[dict[str, Any]]
+    ) -> None:
+        """Save the run's agent traces (best effort: the answer is saved)."""
+        if self._db_sessionmaker is None or not rows:
+            return
+        from app.agents.trace import store_traces
+
+        try:
+            with span("store_agent_traces", agents=len(rows)):
+                await store_traces(
+                    self._db_sessionmaker,
+                    session_id=session_id,
+                    turn_id=turn_id,
+                    rows=rows,
+                )
+        except Exception:
+            logger.exception("Saving agent traces failed for turn %s", turn_id)
 
     async def _prior_passages(
         self, session_id: str, query: str, limit: int = 12

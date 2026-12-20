@@ -18,8 +18,9 @@ from app.api.access import (
     join_via_share_link,
     load_session_for,
 )
+from app.agents.trace import TurnTraceOut, load_turn_trace
 from app.api.dependencies import get_current_user, get_optional_user
-from app.db.models import ResearchSession, ResearchTurn, SessionCollaborator
+from app.db.models import AgentTrace, ResearchSession, ResearchTurn, SessionCollaborator
 from app.db.models import User
 from app.knowledge.graph import GraphData, KnowledgeGraph
 
@@ -63,6 +64,9 @@ class TurnOut(BaseModel):
     answer: str
     citations: list[dict[str, Any]]
     metrics: dict[str, Any]
+    #: The research agents saved a trace for this answer (Deep research),
+    #: readable at `/sessions/{id}/turns/{turn_id}/trace`.
+    has_trace: bool = False
     created_at: datetime
     updated_at: datetime
 
@@ -160,6 +164,17 @@ async def _session_out(
         .order_by(ResearchTurn.created_at.asc())
     )
     turns = (await db.execute(turns_stmt)).scalars().all()
+    traced = set(
+        (
+            await db.execute(
+                select(AgentTrace.turn_id)
+                .where(AgentTrace.session_id == session_id)
+                .distinct()
+            )
+        )
+        .scalars()
+        .all()
+    )
 
     return SessionOut(
         id=session.id,
@@ -176,6 +191,7 @@ async def _session_out(
                 answer=t.answer,
                 citations=t.citations or [],
                 metrics=t.metrics or {},
+                has_trace=t.id in traced,
                 created_at=t.created_at,
                 updated_at=t.updated_at,
             )
@@ -270,3 +286,24 @@ async def session_graph(
         return GraphData(nodes=[], edges=[])
     graph = KnowledgeGraph(_require_sessionmaker(request))
     return await graph.get_session_graph(user_id=session.user_id, session_id=session_id)
+
+
+@router.get(
+    "/sessions/{session_id}/turns/{turn_id}/trace",
+    response_model=TurnTraceOut,
+    tags=["agents"],
+)
+async def turn_trace(
+    session_id: UUID,
+    turn_id: UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(_db),
+) -> TurnTraceOut:
+    """Every decision the research agents made for one answer (CP-4.5.4):
+    who was dispatched and why, and each agent's steps. 404 when the answer
+    came from Quick or Standard research (no agent ran)."""
+    await load_session_for(db, session_id, user, "viewer")
+    trace = await load_turn_trace(db, session_id=session_id, turn_id=turn_id)
+    if trace is None:
+        raise HTTPException(status_code=404, detail="No agent trace for this answer")
+    return trace

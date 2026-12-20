@@ -16,6 +16,7 @@ below 0.4 with a "limited evidence" disclaimer.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import Any, Literal, Optional, Protocol
@@ -23,7 +24,10 @@ from typing import Any, Literal, Optional, Protocol
 from pydantic import BaseModel, Field
 
 from app.agents.state import AgentState
+from app.ingestion.chunker import Chunk
+from app.retrieval.bm25 import BM25Index
 from app.core.prompts import (
+    AGENT_EVALUATION_CLAIMS_FOCUS,
     AGENT_EVALUATION_SYSTEM_PROMPT,
     AGENT_EVALUATION_USER_TEMPLATE,
 )
@@ -68,6 +72,27 @@ class _JsonLLM(Protocol):
 Decision = Literal["continue", "synthesize"]
 
 
+#: How many passages the model judges.
+JUDGE_PASSAGES = 14
+
+
+def evidence_for_judge(state: AgentState, limit: int = JUDGE_PASSAGES) -> list[Chunk]:
+    """The passages the model judges: the ones most about the question
+    (BM25), so evidence from later searches counts as much as the first
+    search's, whatever order it arrived in."""
+    chunks = state.gathered_knowledge
+    if len(chunks) <= limit:
+        return list(chunks)
+    hits = BM25Index().fit([c.text for c in chunks]).query(state.topic, top_k=limit)
+    picked = [chunks[h.doc_index] for h in hits]
+    if len(picked) < limit:
+        seen = {h.doc_index for h in hits}
+        picked += [c for i, c in enumerate(chunks) if i not in seen][
+            : limit - len(picked)
+        ]
+    return picked
+
+
 class Evaluation(BaseModel):
     confidence: float
     heuristic: float
@@ -76,6 +101,9 @@ class Evaluation(BaseModel):
     insufficient: bool = False
     gaps: list[str] = Field(default_factory=list)
     contradictions: list[str] = Field(default_factory=list)
+    #: The claims the evidence supports best, from the model (specialists
+    #: report them to the coordinator; empty without a model).
+    key_claims: list[str] = Field(default_factory=list)
     signals: dict[str, float] = Field(default_factory=dict)
 
 
@@ -92,10 +120,16 @@ class AgentEvaluator:
     """Scores the evidence after each iteration."""
 
     def __init__(
-        self, llm: Optional[_JsonLLM] = None, *, llm_weight: float = LLM_WEIGHT
+        self,
+        llm: Optional[_JsonLLM] = None,
+        *,
+        llm_weight: float = LLM_WEIGHT,
+        claims_focus: str = "",
     ) -> None:
         self._llm = llm
         self._llm_weight = llm_weight
+        #: What a specialist's key claims should be about (CP-4.4.1/4.4.2).
+        self._claims_focus = claims_focus
 
     # -- signals -----------------------------------------------------------
 
@@ -155,7 +189,11 @@ class AgentEvaluator:
     # -- evaluation ----------------------------------------------------------
 
     async def evaluate(
-        self, state: AgentState, *, last_iteration: bool = False
+        self,
+        state: AgentState,
+        *,
+        last_iteration: bool = False,
+        timeout_s: Optional[float] = None,
     ) -> Evaluation:
         heuristic, sig = self.heuristic_score(state)
         gaps = self.heuristic_gaps(state)
@@ -166,9 +204,10 @@ class AgentEvaluator:
         ]
         confidence = heuristic
         llm_conf: Optional[float] = None
+        key_claims: list[str] = []
 
         if self._llm is not None and state.gathered_knowledge:
-            judged = await self._judge(state)
+            judged = await self._judge(state, timeout_s=timeout_s)
             if judged is not None:
                 llm_conf = judged["confidence"]
                 confidence = (
@@ -185,6 +224,7 @@ class AgentEvaluator:
                     confidence = min(confidence, 0.35)
                 if judged["gaps"]:
                     gaps = judged["gaps"]
+                key_claims = judged["key_claims"]
 
         confidence = round(max(0.0, min(1.0, confidence)), 3)
         decision, insufficient = decide(confidence, last_iteration=last_iteration)
@@ -196,29 +236,44 @@ class AgentEvaluator:
             insufficient=insufficient,
             gaps=gaps[:3],
             contradictions=contradictions[:3],
+            key_claims=key_claims,
             signals=sig,
         )
 
-    async def _judge(self, state: AgentState) -> Optional[dict[str, Any]]:
+    async def _judge(
+        self, state: AgentState, *, timeout_s: Optional[float] = None
+    ) -> Optional[dict[str, Any]]:
         """The LLM's view of the evidence, or ``None`` when it can't say."""
         assert self._llm is not None
         evidence = "\n".join(
             f"[{i}] ({c.source_name} — {c.source_title[:80]}) {c.text[:300].strip()}"
-            for i, c in enumerate(state.gathered_knowledge[:14], 1)
+            for i, c in enumerate(evidence_for_judge(state), 1)
         )
+        system = AGENT_EVALUATION_SYSTEM_PROMPT
+        if self._claims_focus:
+            system += AGENT_EVALUATION_CLAIMS_FOCUS.format(focus=self._claims_focus)
         try:
-            data = await self._llm.generate_json(
-                system=AGENT_EVALUATION_SYSTEM_PROMPT,
-                prompt=AGENT_EVALUATION_USER_TEMPLATE.format(
-                    query=state.question_for_model(1500),
-                    count=len(state.gathered_knowledge),
-                    sources=len(state.source_names()),
-                    evidence=evidence,
+            data = await asyncio.wait_for(
+                self._llm.generate_json(
+                    system=system,
+                    prompt=AGENT_EVALUATION_USER_TEMPLATE.format(
+                        query=state.question_for_model(1500),
+                        count=len(state.gathered_knowledge),
+                        sources=len(state.source_names()),
+                        evidence=evidence,
+                    ),
+                    role="agent_evaluate",
+                    temperature=0.0,
+                    max_tokens=550,
                 ),
-                role="agent_evaluate",
-                temperature=0.0,
-                max_tokens=350,
+                timeout=timeout_s,
             )
+        except asyncio.TimeoutError:
+            logger.warning(
+                "Agent: evaluation call took over %.0f s; using signals only",
+                timeout_s or 0,
+            )
+            return None
         except Exception:
             logger.exception("Agent: evaluation call failed; using signals only")
             return None
@@ -241,4 +296,9 @@ class AgentEvaluator:
             "gaps": [str(x)[:120] for x in (data.get("gaps") or []) if str(x).strip()][
                 :3
             ],
+            "key_claims": [
+                str(x).strip()[:240]
+                for x in (data.get("key_claims") or [])
+                if isinstance(x, str) and x.strip()
+            ][:3],
         }

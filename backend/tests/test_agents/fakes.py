@@ -3,12 +3,14 @@ scripted LLM, retrieval and synthesis."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any, Optional, Union
 from uuid import UUID
 
+from app.agents.specialists import AgentDeps
 from app.agents.state import AgentState
 from app.agents.tools import ResearchEnv
 from app.db.vector_store import RetrievedChunk
@@ -187,6 +189,20 @@ class ScriptedLLM:
         return reply
 
 
+class HangingLLM(ScriptedLLM):
+    """A scripted LLM whose calls for the given roles never answer."""
+
+    def __init__(self, *hang: str, **script: Union[Reply, list[Reply]]) -> None:
+        super().__init__(**script)
+        self._hang = set(hang)
+
+    async def generate_json(self, **kwargs: Any) -> Optional[dict[str, Any]]:
+        if kwargs.get("role") in self._hang:
+            self.calls.append(dict(kwargs))
+            await asyncio.sleep(30)
+        return await super().generate_json(**kwargs)
+
+
 class FakeAnalyzer:
     def __init__(self, sub_queries: Optional[list[str]] = None, *, fail: bool = False):
         self._sub = sub_queries
@@ -223,9 +239,12 @@ class FakeSynth:
     def __init__(self, tokens: tuple[str, ...] = ("The ", "answer [1].")) -> None:
         self._tokens = tokens
         self.calls: list[tuple[str, int]] = []
+        #: The perspective notes of each call (multi-agent answers).
+        self.notes: list[str] = []
 
     async def synthesize(self, query, chunks, **kwargs):
         self.calls.append((query, len(chunks)))
+        self.notes.append(kwargs.get("notes") or "")
         for t in self._tokens:
             yield t
 
@@ -290,5 +309,46 @@ def make_state(
     return AgentState(
         session_id=kwargs.pop("session_id", "00000000-0000-0000-0000-000000000001"),
         original_query=query,
+        **kwargs,
+    )
+
+
+def make_deps(
+    adapters: list[SourceAdapter],
+    *,
+    llm: Any = None,
+    analyzer: Any = None,
+    synth: Optional[FakeSynth] = None,
+    retriever: Optional[FakeRetriever] = None,
+    memory: Any = None,
+    store: Optional[FakeStore] = None,
+) -> AgentDeps:
+    registry = SourceRegistry()
+    for a in adapters:
+        registry.register(a)
+    return AgentDeps(
+        source_registry=registry,
+        ingestion=FakeIngestion(),
+        vector_store=store or FakeStore(),
+        retriever=retriever or FakeRetriever(),
+        synthesizer=synth or FakeSynth(),
+        query_analyzer=analyzer,
+        llm=llm,
+        memory=memory,
+        max_results=5,
+        retrieval_top_k=10,
+    )
+
+
+def env_for(deps: AgentDeps, **kwargs: Any) -> ResearchEnv:
+    """A coordinator's environment over the same services as *deps*."""
+    return ResearchEnv(
+        session_id=kwargs.pop("session_id", "00000000-0000-0000-0000-000000000001"),
+        source_registry=deps.source_registry,
+        ingestion=deps.ingestion,
+        vector_store=deps.vector_store,
+        max_results=deps.max_results,
+        llm=deps.llm,
+        memory=deps.memory,
         **kwargs,
     )

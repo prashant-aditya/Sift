@@ -2364,6 +2364,17 @@ Where the build differs from the plan below:
   - Follow-ups: the agent starts from the session's earlier passages (up to 12) and searches on the follow-up plus the last two questions, so "Which of these has the strongest evidence?" doesn't search for that sentence. Gaps from the evaluator become keyword searches.
   - SSE: `agent_thinking`, `agent_action`, `agent_action_complete` and `agent_evaluation` (each with `agent` and `iteration`), plus the usual `status`, `source_complete`/`source_error` and `token`. `complete` adds `agent: {iterations, confidence, insufficient, tools_used, stop_reason}`. A new `planning` status starts each deep run.
   - Measured live (NVIDIA, 5 sources): a new question took 30–48 s in 2 iterations (one search across 5 sources took 22–28 s of that); a follow-up took 18 s in 1 iteration at 0.87 confidence. The Sprint 11 target "simple query in <10 s" is not met because the source searches alone take longer; it is measured again in Sprint 14 for the Phase 4 exit gate.
+- **Multi-agent research (Sprint 12):**
+  - The coordinator (`app/agents/coordinator.py`) routes each Deep question with one LLM call (temperature 0), falling back to keywords when the call fails, times out or answers nonsense: comparison → academic + practitioner, then the fact-check; theory → academic; implementation → practitioner; anything else → the coordinator researches alone, as in Sprint 11. `AGENT_MULTI_ENABLED=false` always uses the coordinator alone.
+  - Specialists (`app/agents/specialists/`) run the Sprint 11 loop in research-only mode (no answer of their own), with their own focus and preferred sources (academic: arXiv, Wikipedia; practitioner: Reddit, Hacker News, DuckDuckGo, Stack Overflow), at most 4 iterations and 40% of the specialist timeout. Each returns `AgentFindings` (`key_claims`, `confidence`, `sources_used`, `contradictions_found`, `gaps_identified`, plus iterations, stop reason and error).
+  - Dispatch: each specialist runs as the Celery task `workers.agents.run_specialist` on the new `agents` queue (60/90 s limits), in parallel. Their live events reach the browser through Redis pub/sub (`sift:agent-run:<id>`). Without Celery or Redis they run in-process, still in parallel. The trace records which dispatcher ran.
+  - The fact-check runs in-process after the others and verifies up to 3 of their key claims in parallel (its verify tool tries Wikipedia, arXiv and Stack Overflow first). Team confidence = 0.7 × the researchers' average + 0.3 × the fact-check's.
+  - A specialist that fails or passes `AGENT_SPECIALIST_TIMEOUT_S` (75 s) is left out and the answer is written from the rest; the trace keeps its error. The answer is written once, by the coordinator, from every agent's evidence, with notes that name each agent's findings, so the synthesis can attribute them.
+  - Every agent model call (reason, evaluate, route) is limited to 20 s, and to the agent's remaining time; on timeout the loop uses its fixed policy and the evaluator its signals. Found live: one hung reasoning call held a whole team for 60 s until Celery stopped the task. The loop also no longer starts a tool once its time is spent.
+  - Traces: `agent_traces` (migration 0005), one row per agent per turn, with `iterations` (reasoning, action, result, confidence before and after, and `citation_ids`: the answer's citations whose URLs that step found), totals and `tools_used`. Deviation: an extra `details` JSON column holds the routing decision (coordinator) and findings or error (specialists).
+  - `GET /api/v1/sessions/{id}/turns/{turn_id}/trace` returns `{session_id, turn_id, agents_dispatched, traces}` for the owner and anyone the session is shared with, and 404 for everyone else and for turns without an agent run. `complete` now carries `turn_id` on Deep runs (sent after the turn is saved; null when signed out), and session turns carry `has_trace`. The dispatch `agent_action` event adds `kind` and `agents` (each with a reason); specialist events add `from_agent` where relevant.
+  - Evaluator changes found live: the LLM judge now sees the 14 passages most relevant to the question (BM25) instead of the first 14 gathered, and the prompt defines `addresses_question` as off-topic only. Before, specialists with on-topic but thin evidence were capped at 0.35 confidence on every iteration.
+  - Measured live (Gemini, 5 sources, "Compare Raft vs Paxos for leader election in practice"): 46 s end to end, two specialists in parallel (20–25 s each) and the fact-check (15 s); team confidence 0.74; trace endpoint 38 ms. The Sprint 12 target "complex query in <30 s" is not met: one specialist's 5-source search and ingestion takes 15–20 s on its own. It is measured again in Sprint 14.
 
 ---
 
@@ -2682,25 +2693,25 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Lead | **Files:** `agents/specialists/academic.py`, `agents/specialists/practitioner.py`, `agents/specialists/factcheck.py`, `agents/coordinator.py` | **Duration:** 3 days
 
-- [ ] **CP-4.4.1** Implement `AcademicAgent`:
+- [x] **CP-4.4.1** Implement `AcademicAgent`:
   - Preferred sources: ArXiv, Wikipedia
   - Emphasis: rigor, methodology, peer-reviewed evidence
   - Extracts: methodology, quantitative results, theoretical frameworks
-- [ ] **CP-4.4.2** Implement `PractitionerAgent`:
+- [x] **CP-4.4.2** Implement `PractitionerAgent`:
   - Preferred sources: Reddit, HN, DuckDuckGo
   - Emphasis: practical experience, operational reality, war stories
   - Extracts: real-world pain points, scale context, production lessons
-- [ ] **CP-4.4.3** Implement `FactCheckAgent`:
+- [x] **CP-4.4.3** Implement `FactCheckAgent`:
   - Any source allowed
   - Emphasis: verification, primary sources, bias identification
   - Cross-references claims from other agents
-- [ ] **CP-4.4.4** Implement `ResearchCoordinator`:
+- [x] **CP-4.4.4** Implement `ResearchCoordinator`:
   - Analyze query complexity → decide single-agent vs multi-agent
   - Decision criteria: comparison queries → multi-agent, simple factual → single, theory → academic only, implementation → practitioner only
   - Parallel specialist dispatch via Celery tasks
   - Collect results, run fact-check, synthesize with multi-perspective awareness
-- [ ] **CP-4.4.5** Define `AgentFindings` structured output model: `key_claims`, `confidence`, `sources_used`, `contradictions_found`, `gaps_identified`
-- [ ] **CP-4.4.6** Write tests: coordinator dispatches correct agents, multi-agent merge, timeout handling, graceful degradation
+- [x] **CP-4.4.5** Define `AgentFindings` structured output model: `key_claims`, `confidence`, `sources_used`, `contradictions_found`, `gaps_identified`
+- [x] **CP-4.4.6** Write tests: coordinator dispatches correct agents, multi-agent merge, timeout handling, graceful degradation
 
 **Checkpoint Review:**
 - Complex queries dispatch multiple specialist agents in parallel
@@ -2714,13 +2725,13 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Engineer | **Files:** `agents/trace.py` | **Duration:** 2 days
 
-- [ ] **CP-4.5.1** Define `AgentTrace` SQLAlchemy model:
+- [x] **CP-4.5.1** Define `AgentTrace` SQLAlchemy model:
   - Fields: `session_id`, `turn_id`, `agent_type`, `iterations` (JSON array of reasoning/action/result per iteration), `total_iterations`, `total_duration_ms`, `final_confidence`, `tools_used`
-- [ ] **CP-4.5.2** Generate Alembic migration for `agent_traces` table
-- [ ] **CP-4.5.3** Store trace for every agent execution
-- [ ] **CP-4.5.4** API endpoint: `GET /api/v1/sessions/{id}/turns/{turn_id}/trace`
-- [ ] **CP-4.5.5** SSE events during agent execution: `agent_thinking`, `agent_action`, `agent_action_complete`, `agent_evaluation`
-- [ ] **CP-4.5.6** Write tests: trace captures all iterations, trace retrievable via API
+- [x] **CP-4.5.2** Generate Alembic migration for `agent_traces` table
+- [x] **CP-4.5.3** Store trace for every agent execution
+- [x] **CP-4.5.4** API endpoint: `GET /api/v1/sessions/{id}/turns/{turn_id}/trace`
+- [x] **CP-4.5.5** SSE events during agent execution: `agent_thinking`, `agent_action`, `agent_action_complete`, `agent_evaluation`
+- [x] **CP-4.5.6** Write tests: trace captures all iterations, trace retrievable via API
 
 **Checkpoint Review:**
 - Every agent decision logged with reasoning

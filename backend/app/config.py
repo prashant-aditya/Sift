@@ -72,7 +72,11 @@ class Settings(BaseSettings):
     agent_mode_enabled: bool = True
     agent_max_iterations: int = 8
     agent_time_budget_s: float = 150.0
-    agent_specialist_timeout_s: int = 45
+    # Multi-agent research (Sprint 12): comparison, theory and implementation
+    # questions go to specialist agents; off = the coordinator alone.
+    agent_multi_enabled: bool = True
+    # How long one specialist (or the fact-check) may take before it is left out.
+    agent_specialist_timeout_s: float = 75.0
 
     model_config = SettingsConfigDict(
         env_file=".env",

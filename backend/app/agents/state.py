@@ -1,4 +1,4 @@
-"""What a research agent knows and has done (CP-4.1.1, CP-4.1.2).
+"""What a research agent knows and has done (CP-4.1.1, CP-4.1.2, CP-4.4.5).
 
 ``AgentState`` is plain data: the loop updates it, tools read it, and it
 serializes to JSON for the audit trail stored with each turn.
@@ -24,7 +24,15 @@ AgentStatus = Literal[
 ]
 
 ActionType = Literal[
-    "decompose", "search", "refine", "verify", "expand", "recall", "synthesize"
+    "decompose",
+    "search",
+    "refine",
+    "verify",
+    "expand",
+    "recall",
+    "synthesize",
+    # The coordinator handing the question to specialist agents (Sprint 12).
+    "dispatch",
 ]
 
 #: Actions that run a registered tool (decompose and synthesize are handled
@@ -59,6 +67,23 @@ class CompletedStep(BaseModel):
     source_urls: list[str] = Field(default_factory=list)
     error: Optional[str] = None
     tags: list[str] = Field(default_factory=list)
+
+
+class AgentFindings(BaseModel):
+    """What one specialist reports back to the coordinator (CP-4.4.5)."""
+
+    agent: AgentType
+    #: The most important claims its evidence supports (at most 3).
+    key_claims: list[str] = Field(default_factory=list)
+    confidence: float = 0.0
+    #: Sources that returned evidence for this agent.
+    sources_used: list[str] = Field(default_factory=list)
+    contradictions_found: list[str] = Field(default_factory=list)
+    gaps_identified: list[str] = Field(default_factory=list)
+    iterations: int = 0
+    stop_reason: str = ""
+    #: Set when the agent failed or ran out of time.
+    error: Optional[str] = None
 
 
 class VerificationResult(BaseModel):
