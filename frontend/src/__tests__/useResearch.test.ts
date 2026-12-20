@@ -378,3 +378,100 @@ describe("settlePendingSources", () => {
     expect(settlePendingSources(statuses, "skipped")).toBe(statuses);
   });
 });
+
+describe("useResearch: Deep research (the agent)", () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    globalThis.fetch = originalFetch;
+  });
+
+  const sse = (event: string, data: unknown) => ({ event, data: JSON.stringify(data) });
+
+  async function deepRun(events: Array<{ event: string; data: string }>) {
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(createSSEStream(events), {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      }),
+    );
+    const { result } = renderHook(() => useResearch());
+    await act(async () => {
+      result.current.startResearch("q", ["wikipedia", "arxiv", "reddit"], "deep");
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    return result;
+  }
+
+  it("starts in the planning phase", async () => {
+    globalThis.fetch = vi.fn().mockReturnValue(new Promise(() => {}));
+    const { result } = renderHook(() => useResearch());
+    await act(async () => {
+      result.current.startResearch("q", ["wikipedia"], "deep");
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(result.current.phase).toBe("planning");
+  });
+
+  it("collects typed, timestamped agent events and the run summary", async () => {
+    const result = await deepRun([
+      sse("status", { phase: "planning", session_id: "s1" }),
+      sse("agent_thinking", { agent: "coordinator", iteration: 1, reasoning: "Search first." }),
+      sse("agent_action", { agent: "coordinator", iteration: 1, action: "search", sources: ["arxiv"] }),
+      sse("agent_action_complete", { agent: "coordinator", iteration: 1, action: "search", results_count: 4, duration_ms: 900 }),
+      sse("agent_evaluation", { agent: "coordinator", iteration: 1, confidence: 0.8, gaps: [], decision: "synthesize" }),
+      sse("agent_thinking", "not an object"),
+      sse("complete", {
+        session_id: "s1",
+        sources_used: 4,
+        citations: [],
+        agent: { iterations: 1, confidence: 0.8, insufficient: false, tools_used: ["search"], stop_reason: "confident enough" },
+      }),
+    ]);
+    const events = result.current.agentEvents;
+    expect(events.map((e) => e.type)).toEqual(["thinking", "action", "action_complete", "evaluation"]);
+    expect(events.every((e) => typeof e.at === "number" && e.at > 0)).toBe(true);
+    expect(result.current.agentSummary).toEqual({
+      iterations: 1,
+      confidence: 0.8,
+      insufficient: false,
+      tools_used: ["search"],
+      stop_reason: "confident enough",
+    });
+  });
+
+  it("only marks the sources a step searches as searching", async () => {
+    const result = await deepRun([
+      sse("status", { phase: "planning", session_id: "s1" }),
+      sse("agent_action", { agent: "coordinator", iteration: 1, action: "search", sources: ["arxiv", "Wikipedia"] }),
+      sse("status", { phase: "searching", sources_active: 3 }),
+    ]);
+    const byName = Object.fromEntries(result.current.sourceStatuses.map((s) => [s.name, s.status]));
+    expect(byName).toEqual({ wikipedia: "searching", arxiv: "searching", reddit: "waiting" });
+  });
+
+  it("sends the depth with a follow-up", async () => {
+    const fetchMock = vi.fn().mockReturnValue(new Promise(() => {}));
+    globalThis.fetch = fetchMock;
+    const { result } = renderHook(() => useResearch());
+    await act(async () => {
+      result.current.startFollowUp("s1", "and vacuum?", "deep");
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(result.current.phase).toBe("planning");
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain("/api/v1/research/s1/followup");
+    expect(JSON.parse(init.body)).toEqual({ query: "and vacuum?", depth: "deep" });
+
+    await act(async () => {
+      result.current.startFollowUp("s1", "and indexes?");
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ query: "and indexes?" });
+  });
+});

@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { fetchAnalytics, type AnalyticsResponse } from "@/lib/analytics";
+import { apiErrorMessage } from "@/lib/api";
 
 type State =
   | { status: "idle" | "loading"; data: null; error: null }
@@ -21,8 +22,11 @@ export function useAnalytics() {
       const data = await fetchAnalytics();
       setState({ status: "success", data, error: null });
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Failed to load analytics";
-      setState({ status: "error", data: null, error: msg });
+      setState({
+        status: "error",
+        data: null,
+        error: apiErrorMessage(e, "Couldn't load your analytics."),
+      });
     }
   }, []);
 

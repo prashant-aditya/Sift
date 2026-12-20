@@ -1,17 +1,19 @@
 "use client";
 
 import { useState, useCallback } from "react";
+import { usePathname } from "next/navigation";
 import { PanelLeftClose, PanelLeft } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { SessionSidebar } from "@/components/layout/SessionSidebar";
+import { AppRail } from "@/components/layout/AppRail";
 import { Header } from "@/components/layout/Header";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useSession } from "@/hooks/useSession";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 
-const SIDEBAR_WIDTH = 280;
+/** Design spec: a 220–260 px left rail. */
+const SIDEBAR_WIDTH = 240;
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -22,9 +24,13 @@ export function AppShell({ children }: AppShellProps) {
   const { sessions, isLoading, archiveSession } = useSession();
   const { isAuthenticated, isLoading: authLoading } = useAuth();
 
+  const pathname = usePathname();
+  // Sign in and sign up have their own full-page layout.
+  const bare = pathname?.startsWith("/auth/") ?? false;
+
   const toggleCollapsed = useCallback(() => setCollapsed((c) => !c), []);
 
-  const showSidebar = isAuthenticated && !authLoading;
+  const showSidebar = isAuthenticated && !authLoading && !bare;
 
   const sidebarToggle = showSidebar && collapsed ? (
     <Button
@@ -51,43 +57,44 @@ export function AppShell({ children }: AppShellProps) {
       {showSidebar && (
         <aside
           className={cn(
-            "hidden lg:flex flex-col border-r border-sidebar-border bg-sidebar",
-            "transition-[width] duration-200 ease-in-out",
+            "relative z-10 hidden lg:flex flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
+            "transition-[width] duration-200 ease-in-out motion-reduce:transition-none",
+            collapsed && "border-r-0",
           )}
           style={{ width: collapsed ? 0 : SIDEBAR_WIDTH }}
           aria-label="Session sidebar"
+          // Collapsed: keep its links out of the tab order and screen readers.
+          inert={collapsed}
         >
-          <div
-            className="flex h-full flex-col overflow-hidden"
-            style={{ width: SIDEBAR_WIDTH }}
-          >
-            <div className="flex items-center justify-between border-b border-sidebar-border px-4 py-3">
-              <span className="text-sm font-semibold text-sidebar-foreground tracking-wide">
-                Sessions
-              </span>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={toggleCollapsed}
-                aria-label="Collapse sidebar"
-              >
-                <PanelLeftClose className="size-4" />
-              </Button>
-            </div>
-            <SessionSidebar
+          <div className="h-full overflow-hidden" style={{ width: SIDEBAR_WIDTH }}>
+            <AppRail
               sessions={sessions}
               isLoading={isLoading}
               onArchive={archiveSession}
+              headerSlot={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={toggleCollapsed}
+                  aria-label="Collapse sidebar"
+                  className="text-muted-foreground"
+                >
+                  <PanelLeftClose className="size-4" />
+                </Button>
+              }
             />
           </div>
         </aside>
       )}
 
-      <div className="flex flex-1 flex-col overflow-hidden">
-        <Header
-          sidebarToggleSlot={sidebarToggle}
-          mobileNavSlot={mobileNav}
-        />
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {!bare && (
+          <Header
+            signedIn={showSidebar}
+            sidebarToggleSlot={sidebarToggle}
+            mobileNavSlot={mobileNav}
+          />
+        )}
         <main className="flex-1 overflow-y-auto">{children}</main>
       </div>
     </div>

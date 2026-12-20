@@ -5,14 +5,14 @@ import type { ResearchPhase } from "@/types/research";
 
 describe("PhaseIndicator", () => {
   it.each<[ResearchPhase, string]>([
-    ["decomposing", "Decomposing query..."],
-    ["decomposed", "Planning searches..."],
-    ["searching", "Searching sources..."],
-    ["processing", "Processing results..."],
-    ["storing", "Indexing results..."],
-    ["retrieving", "Finding relevant passages..."],
-    ["cached", "Using a recent answer..."],
-    ["synthesizing", "Synthesizing answer..."],
+    ["decomposing", "Breaking your question into focused searches…"],
+    ["decomposed", "Planning the searches…"],
+    ["searching", "Searching sources…"],
+    ["processing", "Reading the results…"],
+    ["storing", "Indexing the passages…"],
+    ["retrieving", "Comparing passages and ranking relevant evidence…"],
+    ["cached", "Reusing a recent answer…"],
+    ["synthesizing", "Writing the answer…"],
   ])("announces the %s phase", (phase, label) => {
     render(<PhaseIndicator phase={phase} />);
     expect(screen.getByRole("status")).toHaveTextContent(label);
@@ -21,7 +21,7 @@ describe("PhaseIndicator", () => {
   it("counts active sources while searching", () => {
     render(<PhaseIndicator phase="searching" sourcesActive={5} />);
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Searching 5 sources...",
+      "Searching 5 sources…",
     );
   });
 

@@ -1,14 +1,13 @@
 "use client";
 
 import * as React from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { SOURCES, SOURCE_MAP } from "@/lib/constants";
+import { ArrowDown, ArrowUp, ArrowUpDown, Globe, TriangleAlert } from "lucide-react";
+import { SOURCE_MAP } from "@/lib/constants";
 import type { AnalyticsResponse, CircuitBreakerStatus } from "@/lib/mock-analytics";
 import { cn } from "@/lib/utils";
+import { formatDuration } from "./format";
 
-type SortKey = "source" | "latency" | "success" | "circuit";
+type SortKey = "source" | "success" | "latency";
 type SortDir = "asc" | "desc";
 
 type Props = {
@@ -18,31 +17,38 @@ type Props = {
 type Row = {
   name: string;
   displayName: string;
-  Icon: React.ComponentType<{ className?: string }>;
+  Icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
+  color?: string;
   avgLatencyMs: number;
   successRate: number; // 0..1
   circuit: CircuitBreakerStatus | "unknown";
 };
 
-function toPercent(n: number): number {
-  return Math.round(n * 1000) / 10;
+const EXTRA_NAMES: Record<string, string> = { stackoverflow: "Stack Overflow" };
+
+function displayName(name: string): string {
+  return (
+    SOURCE_MAP[name]?.displayName ??
+    EXTRA_NAMES[name] ??
+    name.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+  );
 }
 
-function circuitBadgeVariant(
-  status: Row["circuit"],
-): React.ComponentProps<typeof Badge>["variant"] {
-  if (status === "closed") return "secondary";
-  if (status === "half_open") return "outline";
-  if (status === "open") return "destructive";
-  return "ghost";
-}
+const CIRCUIT: Record<Row["circuit"], { label: string; title: string; className: string }> = {
+  closed: { label: "Up", title: "Circuit breaker closed: searched as normal", className: "text-success" },
+  half_open: {
+    label: "Recovering",
+    title: "Circuit breaker half-open: trying again after failures",
+    className: "text-warning",
+  },
+  open: {
+    label: "Paused",
+    title: "Circuit breaker open: skipped until it recovers",
+    className: "text-destructive",
+  },
+  unknown: { label: "—", title: "No circuit breaker data", className: "text-muted-foreground" },
+};
 
-function circuitLabel(status: Row["circuit"]): string {
-  if (status === "half_open") return "Half-open";
-  if (status === "closed") return "Closed";
-  if (status === "open") return "Open";
-  return "Unknown";
-}
 
 function compare(a: Row, b: Row, key: SortKey): number {
   switch (key) {
@@ -52,49 +58,103 @@ function compare(a: Row, b: Row, key: SortKey): number {
       return a.avgLatencyMs - b.avgLatencyMs;
     case "success":
       return a.successRate - b.successRate;
-    case "circuit": {
-      const order: Record<Row["circuit"], number> = {
-        closed: 0,
-        half_open: 1,
-        open: 2,
-        unknown: 3,
-      };
-      return order[a.circuit] - order[b.circuit];
-    }
   }
 }
 
-function SortIcon({ active, dir }: { active: boolean; dir: SortDir }) {
-  if (!active) return <ArrowUpDown className="h-4 w-4 opacity-50" />;
-  return dir === "asc" ? (
-    <ArrowUp className="h-4 w-4" />
-  ) : (
-    <ArrowDown className="h-4 w-4" />
+function pct(n: number): string {
+  return `${Math.round(n * 1000) / 10}%`;
+}
+
+/** Average success across sources, as a ring. */
+function SuccessRing({ rate }: { rate: number }) {
+  const r = 46;
+  const circ = 2 * Math.PI * r;
+  return (
+    <figure className="relative m-0 mx-auto size-[104px] shrink-0">
+      <svg width="104" height="104" viewBox="0 0 120 120" aria-hidden="true">
+        <circle cx="60" cy="60" r={r} fill="none" stroke="var(--raised)" strokeWidth="12" />
+        <circle
+          cx="60"
+          cy="60"
+          r={r}
+          fill="none"
+          stroke="var(--ring)"
+          strokeWidth="12"
+          strokeLinecap="round"
+          strokeDasharray={`${(circ * rate).toFixed(1)} ${circ.toFixed(1)}`}
+          transform="rotate(-90 60 60)"
+        />
+      </svg>
+      <figcaption className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="text-[19px] font-medium tabular-nums">{pct(rate)}</span>
+        <span className="text-[10px] text-muted-foreground">avg success</span>
+      </figcaption>
+    </figure>
   );
 }
 
+function SortHeader({
+  label,
+  column,
+  sortKey,
+  sortDir,
+  onSort,
+  align = "left",
+}: {
+  label: string;
+  column: SortKey;
+  sortKey: SortKey;
+  sortDir: SortDir;
+  onSort: (key: SortKey) => void;
+  align?: "left" | "right";
+}) {
+  const active = sortKey === column;
+  const Icon = !active ? ArrowUpDown : sortDir === "asc" ? ArrowUp : ArrowDown;
+  return (
+    <th
+      scope="col"
+      aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
+      className={cn("pb-2 font-normal", align === "right" ? "text-right" : "text-left")}
+    >
+      <button
+        type="button"
+        onClick={() => onSort(column)}
+        className={cn(
+          "meta-label inline-flex items-center gap-1 rounded-sm hover:text-foreground",
+          active && "text-foreground",
+        )}
+      >
+        {label}
+        <Icon className={cn("size-3", !active && "opacity-50")} aria-hidden="true" />
+      </button>
+    </th>
+  );
+}
+
+/** Per-source success rate, average time and circuit-breaker state (sortable). */
 export function SourcePerformance({ data }: Props) {
-  const [sortKey, setSortKey] = React.useState<SortKey>("latency");
-  const [sortDir, setSortDir] = React.useState<SortDir>("asc");
+  const [sortKey, setSortKey] = React.useState<SortKey>("success");
+  const [sortDir, setSortDir] = React.useState<SortDir>("desc");
 
-  const rows = React.useMemo<Row[]>(() => {
-    return SOURCES.map((s) => {
-      const perf = data[s.name];
-      return {
-        name: s.name,
-        displayName: s.displayName,
-        Icon: (SOURCE_MAP[s.name]?.icon ?? s.icon) as unknown as Row["Icon"],
-        avgLatencyMs: perf?.avg_latency_ms ?? 0,
-        successRate: perf?.success_rate ?? 0,
-        circuit: perf?.circuit_breaker ?? "unknown",
-      };
-    });
-  }, [data]);
+  const rows = React.useMemo<Row[]>(
+    () =>
+      Object.entries(data).map(([name, perf]) => {
+        const config = SOURCE_MAP[name];
+        return {
+          name,
+          displayName: displayName(name),
+          Icon: (config?.icon ?? Globe) as Row["Icon"],
+          color: config?.color,
+          avgLatencyMs: perf?.avg_latency_ms ?? 0,
+          successRate: perf?.success_rate ?? 0,
+          circuit: perf?.circuit_breaker ?? "unknown",
+        };
+      }),
+    [data],
+  );
 
-  const maxLatency = React.useMemo(() => {
-    const m = Math.max(1, ...rows.map((r) => r.avgLatencyMs || 0));
-    return Number.isFinite(m) ? m : 1;
-  }, [rows]);
+  const maxLatency = Math.max(1, ...rows.map((r) => r.avgLatencyMs || 0));
+  const average = rows.length ? rows.reduce((sum, r) => sum + r.successRate, 0) / rows.length : 0;
 
   const sorted = React.useMemo(() => {
     const copy = [...rows];
@@ -105,123 +165,93 @@ export function SourcePerformance({ data }: Props) {
     return copy;
   }, [rows, sortKey, sortDir]);
 
-  const toggleSort = (key: SortKey) => {
-    setSortKey((prevKey) => {
-      if (prevKey !== key) {
-        setSortDir("asc");
-        return key;
-      }
+  const onSort = (key: SortKey) => {
+    if (key === sortKey) {
       setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-      return prevKey;
-    });
+    } else {
+      setSortKey(key);
+      setSortDir(key === "success" ? "desc" : "asc");
+    }
   };
 
+  const paused = rows.filter((r) => r.circuit === "open").map((r) => r.displayName);
+  const recovering = rows.filter((r) => r.circuit === "half_open").map((r) => r.displayName);
+  const weak = rows
+    .filter((r) => r.circuit === "closed" && r.successRate < 0.9)
+    .map((r) => r.displayName);
+
+  if (!rows.length) {
+    return <p className="text-sm text-muted-foreground">No source searches recorded yet.</p>;
+  }
+
   return (
-    <div className="w-full overflow-x-auto">
-      <table className="w-full border-separate border-spacing-0">
-        <thead>
-          <tr className="text-left text-xs text-muted-foreground">
-            <th className="sticky top-0 bg-card px-4 py-3 font-medium">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="-ml-2 h-7"
-                onClick={() => toggleSort("source")}
-              >
-                Source
-                <SortIcon active={sortKey === "source"} dir={sortDir} />
-              </Button>
-            </th>
-            <th className="sticky top-0 bg-card px-4 py-3 font-medium">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="-ml-2 h-7"
-                onClick={() => toggleSort("latency")}
-              >
-                Avg latency
-                <SortIcon active={sortKey === "latency"} dir={sortDir} />
-              </Button>
-            </th>
-            <th className="sticky top-0 bg-card px-4 py-3 font-medium">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="-ml-2 h-7"
-                onClick={() => toggleSort("success")}
-              >
-                Success
-                <SortIcon active={sortKey === "success"} dir={sortDir} />
-              </Button>
-            </th>
-            <th className="sticky top-0 bg-card px-4 py-3 font-medium">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="-ml-2 h-7"
-                onClick={() => toggleSort("circuit")}
-              >
-                Circuit breaker
-                <SortIcon active={sortKey === "circuit"} dir={sortDir} />
-              </Button>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((r) => {
-            const ratio = Math.max(0, Math.min(1, r.avgLatencyMs / maxLatency));
-            return (
-              <tr
-                key={r.name}
-                className="border-t border-foreground/10 last:border-b hover:bg-muted/40"
-              >
-                <td className="px-4 py-3">
-                  <div className="flex items-center gap-2">
-                    <r.Icon className="h-4 w-4 text-muted-foreground" />
-                    <span className="font-medium">{r.displayName}</span>
-                  </div>
-                </td>
-                <td className="px-4 py-3">
-                  <div className="flex items-center gap-3">
-                    <div
-                      className="h-2 w-28 rounded-full bg-muted"
-                      aria-hidden="true"
-                    >
-                      <div
-                        className="h-2 rounded-full bg-primary"
-                        style={{ width: `${Math.round(ratio * 100)}%` }}
-                      />
-                    </div>
-                    <span className="tabular-nums text-sm text-muted-foreground">
-                      {r.avgLatencyMs}ms
-                    </span>
-                  </div>
-                </td>
-                <td className="px-4 py-3">
-                  <span
-                    className={cn(
-                      "tabular-nums text-sm",
-                      r.successRate >= 0.98
-                        ? "text-foreground"
-                        : r.successRate >= 0.95
-                          ? "text-amber-600 dark:text-amber-400"
-                          : "text-destructive",
-                    )}
-                  >
-                    {toPercent(r.successRate)}%
-                  </span>
-                </td>
-                <td className="px-4 py-3">
-                  <Badge variant={circuitBadgeVariant(r.circuit)}>
-                    {circuitLabel(r.circuit)}
-                  </Badge>
-                </td>
+    <div>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-4">
+        <div className="min-w-0 flex-[1_1_280px] overflow-x-auto">
+          <table className="w-full border-separate border-spacing-0 text-[13px]">
+            <caption className="sr-only">Source health: success rate and average time per source, sortable by column</caption>
+            <thead>
+              <tr>
+                <SortHeader label="Source" column="source" {...{ sortKey, sortDir, onSort }} />
+                <SortHeader label="OK" column="success" align="right" {...{ sortKey, sortDir, onSort }} />
+                <SortHeader label="Time" column="latency" align="right" {...{ sortKey, sortDir, onSort }} />
               </tr>
-            );
-          })}
-        </tbody>
-      </table>
+            </thead>
+            <tbody>
+              {sorted.map((r) => {
+                const circuit = CIRCUIT[r.circuit];
+                const ratio = Math.max(0.04, Math.min(1, r.avgLatencyMs / maxLatency));
+                return (
+                  <tr key={r.name}>
+                    <th scope="row" className="py-[7px] pr-3 text-left font-normal">
+                      <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                        <r.Icon className="size-3.5 shrink-0" style={{ color: r.color }} aria-hidden="true" />
+                        {r.displayName}
+                        {r.circuit === "closed" || r.circuit === "unknown" ? null : (
+                          <span title={circuit.title} className={cn("inline-flex", circuit.className)}>
+                            <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
+                            <span className="sr-only">(circuit breaker: {circuit.label.toLowerCase()})</span>
+                          </span>
+                        )}
+                      </span>
+                    </th>
+                    <td
+                      className={cn(
+                        "py-[7px] pl-2 text-right font-mono text-xs tabular-nums",
+                        r.successRate < 0.9 ? "text-warning" : "text-foreground",
+                      )}
+                    >
+                      {pct(r.successRate)}
+                    </td>
+                    <td className="py-[7px] pl-3 text-right font-mono text-xs text-muted-foreground tabular-nums">
+                      <span className="inline-flex items-center justify-end gap-2 whitespace-nowrap">
+                        <span className="hidden h-1 w-10 overflow-hidden rounded-full bg-raised sm:block" aria-hidden="true">
+                          <span
+                            className="block h-full rounded-full bg-primary"
+                            style={{ width: `${Math.round(ratio * 100)}%` }}
+                          />
+                        </span>
+                        {formatDuration(r.avgLatencyMs)}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <SuccessRing rate={average} />
+      </div>
+      {(paused.length > 0 || recovering.length > 0 || weak.length > 0) && (
+        <p className="mt-3 flex items-start gap-2 text-xs text-muted-foreground">
+          <TriangleAlert className="mt-px size-3.5 shrink-0 text-warning" aria-hidden="true" />
+          <span>
+            {paused.length > 0 && `${paused.join(", ")} paused after repeated failures; Sift skips ${paused.length > 1 ? "them" : "it"} until ${paused.length > 1 ? "they recover" : "it recovers"}. `}
+            {recovering.length > 0 && `${recovering.join(", ")} ${recovering.length > 1 ? "are" : "is"} recovering after failures. `}
+            {weak.length > 0 && `${weak.join(", ")} often ${weak.length > 1 ? "fail or time out" : "fails or times out"}.`}
+          </span>
+        </p>
+      )}
     </div>
   );
 }
-

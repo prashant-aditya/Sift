@@ -16,7 +16,7 @@ import {
 } from "@/hooks/useSources";
 import { SourceToggle } from "@/components/research/SourceToggle";
 import { SearchBar } from "@/components/research/SearchBar";
-import { V2Landing } from "@/components/landing/V2Landing";
+import { ResearchComposer } from "@/components/research/ResearchComposer";
 import { SOURCES } from "@/lib/constants";
 
 const API_SOURCES: ApiSource[] = [
@@ -188,30 +188,61 @@ describe("SearchBar source selection", () => {
   });
 });
 
-describe("V2Landing source chips", () => {
+describe("ResearchComposer source chips", () => {
   beforeEach(() => apiFetch.mockResolvedValue(API_SOURCES));
 
   it("shows server sources, disables unavailable ones and submits the rest", async () => {
     const onSubmit = vi.fn();
-    render(<V2Landing isStreaming={false} onSubmit={onSubmit} />);
+    render(<ResearchComposer isStreaming={false} onSubmit={onSubmit} />);
 
     const so = await screen.findByRole("switch", { name: "Toggle Stack Overflow source" });
     expect(so).toHaveAttribute("aria-checked", "true");
-    expect(so).toHaveClass("src-plugin");
 
     const reddit = screen.getByRole("switch", { name: "Toggle Reddit source" });
     expect(reddit).toHaveAttribute("aria-disabled", "true");
     expect(reddit).toHaveAttribute("aria-checked", "false");
-    expect(reddit).toHaveClass("unavailable");
+    expect(reddit).toHaveAttribute("data-state", "unavailable");
     expect(reddit).toHaveAccessibleDescription(/Unavailable: needs REDDIT_CLIENT_ID/);
     fireEvent.click(reddit);
     expect(reddit).toHaveAttribute("aria-checked", "false");
 
-    // Two sources are available on this server.
-    expect(document.getElementById("s1")).toHaveTextContent("2");
-
     fireEvent.click(so);
     await userEvent.type(screen.getByLabelText("Research query"), "What is MVCC?{Enter}");
     expect(onSubmit).toHaveBeenCalledWith("What is MVCC?", ["duckduckgo"], "standard");
+  });
+
+  it("submits the chosen depth and explains a question that is too short", async () => {
+    const onSubmit = vi.fn();
+    render(<ResearchComposer isStreaming={false} onSubmit={onSubmit} />);
+    await screen.findByRole("switch", { name: "Toggle Stack Overflow source" });
+
+    const box = screen.getByLabelText("Research query");
+    await userEvent.type(box, "ab{Enter}");
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByText("Type at least 3 characters.")).toBeInTheDocument();
+    expect(box).toHaveAttribute("aria-invalid", "true");
+
+    fireEvent.click(screen.getByRole("radio", { name: "Deep" }));
+    expect(screen.getByRole("radio", { name: "Deep" })).toHaveAttribute("aria-checked", "true");
+    await userEvent.type(box, "c{Enter}");
+    expect(onSubmit).toHaveBeenCalledWith("abc", ["duckduckgo", "stackoverflow"], "deep");
+  });
+
+  it("starts from the research defaults saved in Settings", async () => {
+    window.localStorage.setItem(
+      "sift:research-defaults",
+      JSON.stringify({ depth: "deep", deselected: ["stackoverflow"] }),
+    );
+    try {
+      const onSubmit = vi.fn();
+      render(<ResearchComposer isStreaming={false} onSubmit={onSubmit} />);
+      const so = await screen.findByRole("switch", { name: "Toggle Stack Overflow source" });
+      expect(so).toHaveAttribute("aria-checked", "false");
+      expect(screen.getByRole("radio", { name: "Deep" })).toHaveAttribute("aria-checked", "true");
+      await userEvent.type(screen.getByLabelText("Research query"), "What is MVCC?{Enter}");
+      expect(onSubmit).toHaveBeenCalledWith("What is MVCC?", ["duckduckgo"], "deep");
+    } finally {
+      window.localStorage.removeItem("sift:research-defaults");
+    }
   });
 });

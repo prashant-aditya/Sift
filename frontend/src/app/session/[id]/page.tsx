@@ -1,34 +1,37 @@
 "use client";
 
-import { use, useCallback, useRef, useEffect, useState } from "react";
+import { use, useCallback, useRef, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import {
-  ArrowLeft,
-  Calendar,
-  MessageSquare,
-  Globe,
-} from "lucide-react";
-import { cn, formatDate } from "@/lib/utils";
+import { ArrowLeft, MessageSquare, PanelRight } from "lucide-react";
+import { formatDate } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Avatar, AvatarFallback, AvatarGroup, AvatarImage } from "@/components/ui/avatar";
-import { CitationCard } from "@/components/research/CitationCard";
-import { PhaseIndicator } from "@/components/research/PhaseIndicator";
-import { SourceIndicator } from "@/components/research/SourceIndicator";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import { RunProgress } from "@/components/research/RunProgress";
 import { ResearchStream } from "@/components/research/ResearchStream";
+import { EvidencePanel } from "@/components/research/EvidencePanel";
 import { FollowUpInput } from "@/components/research/FollowUpInput";
+import { AgentThinking } from "@/components/agent/AgentThinking";
+import { useResearchDefaults } from "@/lib/preferences";
+import { EmptyState } from "@/components/shared/EmptyState";
 import { ExportMenu } from "@/components/shared/ExportMenu";
 import { ShareDialog, type Collaborator } from "@/components/shared/ShareDialog";
 import { useSessionDetail } from "@/hooks/useSessionDetail";
+import { useAuth } from "@/hooks/useAuth";
+import { shouldUseMock } from "@/lib/mock-sse";
 import { useResearch } from "@/hooks/useResearch";
 import { SOURCE_MAP, ROUTES } from "@/lib/constants";
 import type { Turn } from "@/types/session";
-import type { Citation } from "@/types/research";
-import type { ComponentPropsWithoutRef, ReactNode } from "react";
+import type { ReactNode } from "react";
 
 function initialsFor(nameOrEmail?: string | null): string {
   const raw = (nameOrEmail ?? "").trim();
@@ -42,7 +45,7 @@ function initialsFor(nameOrEmail?: string | null): string {
 function SessionDetailSkeleton() {
   return (
     <div
-      className="space-y-6 p-6"
+      className="mx-auto max-w-[760px] space-y-6 px-5 py-8"
       aria-label="Loading session"
       role="status"
     >
@@ -78,179 +81,47 @@ function SessionDetailSkeleton() {
   );
 }
 
-function parseCitationsInline(
-  text: string,
-  citations: Citation[],
-): ReactNode[] {
-  const parts: ReactNode[] = [];
-  const regex = /\[(\d+)\]/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = regex.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      parts.push(text.slice(lastIndex, match.index));
-    }
-    const citationId = parseInt(match[1], 10);
-    const citation = citations.find((c) => c.id === citationId);
-    parts.push(
-      <span
-        key={`cite-${match.index}`}
-        className={cn(
-          "inline-flex size-5 items-center justify-center rounded-full text-[10px] font-bold",
-          "align-super bg-primary/15 text-primary",
-        )}
-        title={citation?.title}
-        aria-label={`Citation ${citationId}`}
-      >
-        {citationId}
-      </span>,
-    );
-    lastIndex = match.index + match[0].length;
-  }
-
-  if (lastIndex < text.length) {
-    parts.push(text.slice(lastIndex));
-  }
-
-  return parts;
-}
-
-function processChildNodes(
-  children: ReactNode,
-  citations: Citation[],
-): ReactNode {
-  if (!children) return children;
-  if (typeof children === "string") {
-    return parseCitationsInline(children, citations);
-  }
-  if (Array.isArray(children)) {
-    return children.map((child, i) => {
-      if (typeof child === "string") {
-        const parsed = parseCitationsInline(child, citations);
-        return parsed.length === 1 ? parsed[0] : <span key={i}>{parsed}</span>;
-      }
-      return child;
-    });
-  }
-  return children;
-}
-
-function buildMarkdownComponents(citations: Citation[]) {
-  return {
-    p: ({ children, ...props }: ComponentPropsWithoutRef<"p">) => (
-      <p className="mb-3 leading-7" {...props}>
-        {processChildNodes(children, citations)}
-      </p>
-    ),
-    h2: ({ children, ...props }: ComponentPropsWithoutRef<"h2">) => (
-      <h2 className="mt-5 mb-2 text-xl font-semibold" {...props}>
-        {children}
-      </h2>
-    ),
-    h3: ({ children, ...props }: ComponentPropsWithoutRef<"h3">) => (
-      <h3 className="mt-4 mb-2 text-lg font-semibold" {...props}>
-        {children}
-      </h3>
-    ),
-    ul: ({ children, ...props }: ComponentPropsWithoutRef<"ul">) => (
-      <ul className="mb-3 list-disc space-y-1 pl-6" {...props}>
-        {children}
-      </ul>
-    ),
-    ol: ({ children, ...props }: ComponentPropsWithoutRef<"ol">) => (
-      <ol className="mb-3 list-decimal space-y-1 pl-6" {...props}>
-        {children}
-      </ol>
-    ),
-    li: ({ children, ...props }: ComponentPropsWithoutRef<"li">) => (
-      <li className="leading-7" {...props}>
-        {processChildNodes(children, citations)}
-      </li>
-    ),
-    code: ({
-      children,
-      className,
-      ...props
-    }: ComponentPropsWithoutRef<"code">) => {
-      const isInline = !className;
-      return isInline ? (
-        <code
-          className="rounded-md bg-muted px-1.5 py-0.5 text-sm font-mono"
-          {...props}
-        >
-          {children}
-        </code>
-      ) : (
-        <code
-          className={cn(
-            "block overflow-x-auto rounded-lg bg-muted p-4 text-sm font-mono",
-            className,
-          )}
-          {...props}
-        >
-          {children}
-        </code>
-      );
-    },
-    a: ({ children, href, ...props }: ComponentPropsWithoutRef<"a">) => (
-      <a
-        href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="text-primary underline underline-offset-4 hover:text-primary/80 transition-colors motion-reduce:transition-none"
-        {...props}
-      >
-        {children}
-      </a>
-    ),
-    blockquote: ({
-      children,
-      ...props
-    }: ComponentPropsWithoutRef<"blockquote">) => (
-      <blockquote
-        className="mb-3 border-l-4 border-primary/30 pl-4 italic text-muted-foreground"
-        {...props}
-      >
-        {children}
-      </blockquote>
-    ),
-  };
-}
-
-function TurnView({ turn }: { turn: Turn }) {
-  const components = buildMarkdownComponents(turn.citations);
-
+/** One saved question and its answer; markers select sources in the panel. */
+function TurnView({
+  turn,
+  index,
+  selectedId,
+  onCitation,
+  onShowSources,
+}: {
+  turn: Turn;
+  index: number;
+  selectedId: number | null;
+  onCitation: (id: number) => void;
+  onShowSources: () => void;
+}) {
   return (
-    <div className="space-y-4">
-      <div className="flex items-start gap-3">
-        <div className="mt-1 flex size-7 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground text-xs font-bold">
-          Q
-        </div>
-        <h3 className="text-lg font-semibold leading-snug pt-0.5">
-          {turn.query}
-        </h3>
-      </div>
-
-      <article className="prose prose-neutral dark:prose-invert max-w-none pl-10">
-        <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-          {turn.answer}
-        </ReactMarkdown>
-      </article>
-
+    <section
+      aria-labelledby={`turn-${turn.id}`}
+      className="rounded-[16px] border border-border bg-surface-2 px-6 py-[22px]"
+    >
+      <p className="meta-label !text-[10px]">Question {index + 1}</p>
+      <h2 id={`turn-${turn.id}`} className="mb-4 mt-1.5 font-serif text-[22px] font-normal leading-snug [overflow-wrap:anywhere]">
+        {turn.query}
+      </h2>
+      <ResearchStream
+        tokens={turn.answer}
+        citations={turn.citations}
+        isStreaming={false}
+        live={false}
+        label={`Answer to: ${turn.query}`}
+        onCitationClick={onCitation}
+        highlightedId={selectedId}
+      />
       {turn.citations.length > 0 && (
-        <div className="pl-10">
-          <p className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            Sources
-          </p>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {turn.citations.map((citation) => (
-              <CitationCard key={citation.id} citation={citation} />
-            ))}
-          </div>
+        <div className="mt-4 flex border-t border-border pt-3">
+          <Button variant="ghost" size="sm" className="ml-auto text-orchid" onClick={onShowSources}>
+            <PanelRight className="size-3.5" aria-hidden="true" />
+            Sources ({turn.citations.length})
+          </Button>
         </div>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -268,51 +139,30 @@ function SessionMetadata({
   actions?: ReactNode;
 }) {
   return (
-    <header className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <Link href={ROUTES.home}>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Back to home"
-            >
-              <ArrowLeft className="size-4" />
-            </Button>
-          </Link>
-          <h1 className="truncate text-2xl font-bold tracking-tight">{title}</h1>
-        </div>
-        {actions ? (
-          <div className="flex shrink-0 items-center gap-2">{actions}</div>
-        ) : null}
+    <header className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Link
+          href={ROUTES.library}
+          className="inline-flex items-center gap-1.5 rounded-md text-xs text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <ArrowLeft className="size-3.5" aria-hidden="true" />
+          Library
+        </Link>
+        <span className="meta-label !text-[10px]">· {formatDate(createdAt, "MMM d, yyyy 'at' h:mm a")}</span>
+        {actions ? <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div> : null}
       </div>
-
-      <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5">
-          <Calendar className="size-3.5" aria-hidden="true" />
-          {formatDate(createdAt, "MMM d, yyyy 'at' h:mm a")}
-        </span>
+      <h1 className="font-serif text-[clamp(28px,4vw,40px)] font-normal leading-[1.1] [overflow-wrap:anywhere]">{title}</h1>
+      <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           <MessageSquare className="size-3.5" aria-hidden="true" />
-          {queryCount} {queryCount === 1 ? "query" : "queries"}
+          {queryCount} {queryCount === 1 ? "question" : "questions"}
         </span>
-        <div className="flex items-center gap-1.5">
-          <Globe className="size-3.5 shrink-0" aria-hidden="true" />
-          <div className="flex flex-wrap gap-1">
-            {sourcesUsed.map((src) => {
-              const config = SOURCE_MAP[src];
-              return (
-                <Badge
-                  key={src}
-                  variant="secondary"
-                  className="text-[10px] px-1.5 py-0"
-                >
-                  {config?.displayName ?? src}
-                </Badge>
-              );
-            })}
-          </div>
-        </div>
+        {sourcesUsed.length > 0 && <span aria-hidden="true">·</span>}
+        {sourcesUsed.map((src) => (
+          <Badge key={src} variant="outline" className="h-5 rounded-full px-2 text-[11px] font-normal">
+            {SOURCE_MAP[src]?.displayName ?? src}
+          </Badge>
+        ))}
       </div>
     </header>
   );
@@ -326,15 +176,29 @@ export default function SessionDetailPage({
   const { id } = use(params);
   const searchParams = useSearchParams();
   const shareToken = searchParams.get("share");
-  const isSharedView = Boolean(shareToken);
+  const { isAuthenticated } = useAuth();
+  const mock = shouldUseMock();
 
   const { session, isLoading, error } = useSessionDetail(id, { shareToken });
+  const role = session?.role ?? "owner";
+  const signedIn = isAuthenticated || mock;
+  const canFollowUp = signedIn && (role === "owner" || role === "editor");
   const research = useResearch();
+  // Follow-ups run at the depth set in Settings → Research defaults.
+  const { depth: followUpDepth } = useResearchDefaults();
   const bottomRef = useRef<HTMLDivElement>(null);
   const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
+  // Which answer the evidence panel shows (default: the latest), and the
+  // source picked in it.
+  const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
 
   const isFollowUpActive = research.phase !== "idle";
   const followUpSessionId = research.sessionId ?? id;
+
+  const turns = useMemo(() => session?.turns ?? [], [session]);
+  const activeTurn = turns.find((t) => t.id === activeTurnId) ?? turns[turns.length - 1] ?? null;
 
   useEffect(() => {
     if (isFollowUpActive) {
@@ -346,10 +210,18 @@ export default function SessionDetailPage({
 
   const handleFollowUp = useCallback(
     (query: string) => {
-      research.startFollowUp(id, query);
+      research.startFollowUp(id, query, followUpDepth);
     },
-    [id, research],
+    [id, research, followUpDepth],
   );
+
+  const openSources = useCallback((turnId: string, citationId: number | null) => {
+    setActiveTurnId(turnId);
+    setSelectedId(citationId);
+    if (typeof window !== "undefined" && !window.matchMedia("(min-width: 1280px)").matches) {
+      setSheetOpen(true);
+    }
+  }, []);
 
   if (isLoading) {
     return <SessionDetailSkeleton />;
@@ -357,87 +229,166 @@ export default function SessionDetailPage({
 
   if (error || !session) {
     return (
-      <div className="flex flex-col items-center justify-center py-24 text-center">
-        <h2 className="text-lg font-semibold">Session not found</h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          {error ?? "The session you're looking for doesn't exist."}
-        </p>
-        <Link href={ROUTES.home} className="mt-6">
-          <Button variant="outline">Back to home</Button>
-        </Link>
+      <div className="mx-auto max-w-lg px-4 py-24">
+        <EmptyState
+          icon={MessageSquare}
+          title="Session not found"
+          description={error ?? "The session you're looking for doesn't exist."}
+          action={
+            <Link href={ROUTES.home}>
+              <Button variant="outline">Back to home</Button>
+            </Link>
+          }
+        />
       </div>
     );
   }
 
+  const panelSubtitle = activeTurn && turns.length > 1 ? `For: ${activeTurn.query}` : undefined;
+  const panel = activeTurn && activeTurn.citations.length > 0 ? (
+    <EvidencePanel
+      citations={activeTurn.citations}
+      selectedId={selectedId}
+      onSelect={setSelectedId}
+      answer={activeTurn.answer}
+      subtitle={panelSubtitle}
+    />
+  ) : null;
+
   return (
-    <div className="mx-auto max-w-4xl space-y-8 px-4 py-6 sm:px-6">
-      <SessionMetadata
-        title={session.title}
-        createdAt={session.created_at}
-        queryCount={session.query_count}
-        sourcesUsed={session.sources_used}
-        actions={
-          <>
-            {collaborators.length > 0 ? (
-              <AvatarGroup aria-label="Session collaborators">
-                {collaborators.slice(0, 3).map((c) => {
-                  const label = c.name || c.email || c.id;
-                  return (
-                    <Avatar key={c.id} size="sm" aria-label={label}>
-                      {c.avatar_url ? (
-                        <AvatarImage src={c.avatar_url} alt={label} />
-                      ) : null}
-                      <AvatarFallback>{initialsFor(label)}</AvatarFallback>
-                    </Avatar>
-                  );
-                })}
-              </AvatarGroup>
-            ) : null}
-            <ExportMenu sessionId={session.id} sessionTitle={session.title} />
-            <ShareDialog
-              sessionId={session.id}
-              sessionTitle={session.title}
-              onCollaboratorsChange={setCollaborators}
+    <div className="flex min-h-full items-stretch">
+      <div className="min-w-0 flex-1 px-5 py-8 sm:px-[clamp(20px,4vw,56px)]">
+        <div className="mx-auto flex max-w-[760px] flex-col gap-[18px]">
+          <SessionMetadata
+            title={session.title}
+            createdAt={session.created_at}
+            queryCount={session.query_count}
+            sourcesUsed={session.sources_used}
+            actions={
+              <>
+                {collaborators.length > 0 ? (
+                  <AvatarGroup aria-label="Session collaborators">
+                    {collaborators.slice(0, 3).map((c) => {
+                      const label = c.name || c.email || c.id;
+                      return (
+                        <Avatar key={c.id} size="sm" aria-label={label}>
+                          {c.avatar_url ? (
+                            <AvatarImage src={c.avatar_url} alt={label} />
+                          ) : null}
+                          <AvatarFallback>{initialsFor(label)}</AvatarFallback>
+                        </Avatar>
+                      );
+                    })}
+                  </AvatarGroup>
+                ) : null}
+                {role !== "owner" ? (
+                  <Badge variant="secondary" className="capitalize">
+                    {signedIn ? `Shared with you · ${role}` : "Shared session"}
+                  </Badge>
+                ) : null}
+                {signedIn ? (
+                  <ExportMenu sessionId={session.id} sessionTitle={session.title} />
+                ) : null}
+                {signedIn && role === "owner" ? (
+                  <ShareDialog
+                    sessionId={session.id}
+                    sessionTitle={session.title}
+                    onCollaboratorsChange={setCollaborators}
+                  />
+                ) : null}
+              </>
+            }
+          />
+
+          {turns.map((turn, i) => (
+            <TurnView
+              key={turn.id}
+              turn={turn}
+              index={i}
+              selectedId={activeTurn?.id === turn.id ? selectedId : null}
+              onCitation={(cid) => openSources(turn.id, cid)}
+              onShowSources={() => openSources(turn.id, null)}
             />
-          </>
-        }
-      />
+          ))}
 
-      <div className="h-px bg-border" role="separator" />
+          {isFollowUpActive && (
+            <div ref={bottomRef} className="flex flex-col gap-[18px]">
+              <RunProgress
+                phase={research.phase}
+                sourceStatuses={research.sourceStatuses}
+                subQueries={research.subQueries}
+                isStreaming={research.isStreaming}
+                hasAnswer={Boolean(research.tokens)}
+              />
+              <AgentThinking
+                events={research.agentEvents}
+                isStreaming={research.isStreaming}
+                answering={["retrieving", "synthesizing", "complete"].includes(research.phase)}
+                summary={research.agentSummary}
+              />
+              {research.tokens && (
+                <article aria-label="Follow-up answer" className="rounded-[16px] border border-border bg-surface-2 px-6 py-[22px]">
+                  <ResearchStream
+                    tokens={research.tokens}
+                    citations={research.citations}
+                    isStreaming={research.isStreaming}
+                  />
+                </article>
+              )}
+            </div>
+          )}
 
-      <div className="space-y-10">
-        {session.turns.map((turn) => (
-          <TurnView key={turn.id} turn={turn} />
-        ))}
+          {canFollowUp ? (
+            // A solid fade behind the bar, so the answer never shows through it.
+            <div className="sticky bottom-0 z-10 bg-gradient-to-t from-background from-60% to-transparent pt-8 pb-4">
+              <FollowUpInput
+                sessionId={followUpSessionId}
+                isStreaming={research.isStreaming}
+                onSubmit={handleFollowUp}
+                depth={followUpDepth}
+              />
+            </div>
+          ) : (
+            <div
+              role="note"
+              className="rounded-[16px] border border-dashed border-border px-4 py-3 text-sm text-muted-foreground"
+            >
+              {signedIn
+                ? "You have view access to this session. Ask the owner for edit access to add follow-up questions."
+                : "You're viewing a shared session. Sign in to add follow-up questions if the owner gave you edit access."}
+            </div>
+          )}
+        </div>
       </div>
 
-      {isFollowUpActive && (
-        <div ref={bottomRef} className="space-y-4">
-          <div className="h-px bg-border" role="separator" />
-          <PhaseIndicator phase={research.phase} />
-          <SourceIndicator sourceStatuses={research.sourceStatuses} />
-          <ResearchStream
-            tokens={research.tokens}
-            citations={research.citations}
-            isStreaming={research.isStreaming}
-          />
-        </div>
+      {panel && (
+        <aside
+          aria-label="Evidence"
+          className="sticky top-0 hidden h-[calc(100dvh-4rem)] w-[340px] shrink-0 self-start overflow-y-auto border-l border-border bg-background px-[18px] py-[22px] xl:block"
+        >
+          {panel}
+        </aside>
       )}
 
-      {!isSharedView ? (
-        <div className="sticky bottom-4">
-          <FollowUpInput
-            sessionId={followUpSessionId}
-            isStreaming={research.isStreaming}
-            onSubmit={handleFollowUp}
-          />
-        </div>
-      ) : (
-        <div className="rounded-lg border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
-          This session is in shared view mode. Sign in with edit access to add
-          follow-up queries.
-        </div>
-      )}
+      <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+        <SheetContent side="right" className="w-[360px] max-w-[92vw] overflow-y-auto bg-background p-5 sm:max-w-[360px]">
+          <SheetHeader className="p-0">
+            <SheetTitle>Sources</SheetTitle>
+            <SheetDescription>
+              {activeTurn ? `For: ${activeTurn.query}` : "Sources for this session"}
+            </SheetDescription>
+          </SheetHeader>
+          {activeTurn && (
+            <EvidencePanel
+              hideHeading
+              citations={activeTurn.citations}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              answer={activeTurn.answer}
+            />
+          )}
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }

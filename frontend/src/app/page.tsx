@@ -3,8 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { V2Effects } from "@/components/landing/V2Effects";
-import { V2Landing } from "@/components/landing/V2Landing";
+import { Landing } from "@/components/landing/Landing";
 import { ResearchView } from "@/components/research/ResearchView";
 import { FollowUpInput } from "@/components/research/FollowUpInput";
 import { CitationCard } from "@/components/research/CitationCard";
@@ -42,8 +41,8 @@ function parseTurnCitations(
       <span
         key={`cite-${match.index}`}
         className={cn(
-          "inline-flex size-5 items-center justify-center rounded-full text-[10px] font-bold",
-          "align-super bg-primary/15 text-primary",
+          "mx-px inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-[5px] px-1 align-[2px] font-mono text-[10px]",
+          "bg-primary/15 text-orchid",
         )}
         title={citation?.title}
         aria-label={`Citation ${citationId}`}
@@ -84,12 +83,12 @@ function processTurnChildren(
 function buildTurnComponents(citations: Citation[]) {
   return {
     p: ({ children, ...props }: ComponentPropsWithoutRef<"p">) => (
-      <p className="mb-3 leading-7" {...props}>
+      <p className="mb-3 text-[15px] leading-[1.7] text-foreground/85" {...props}>
         {processTurnChildren(children, citations)}
       </p>
     ),
     li: ({ children, ...props }: ComponentPropsWithoutRef<"li">) => (
-      <li className="leading-7" {...props}>
+      <li className="text-[15px] leading-[1.7] text-foreground/85" {...props}>
         {processTurnChildren(children, citations)}
       </li>
     ),
@@ -98,7 +97,7 @@ function buildTurnComponents(citations: Citation[]) {
         href={href}
         target="_blank"
         rel="noopener noreferrer"
-        className="text-primary underline underline-offset-4 hover:text-primary/80"
+        className="text-orchid underline underline-offset-4 hover:text-foreground"
         {...props}
       >
         {children}
@@ -111,22 +110,17 @@ function PastTurnView({ turn }: { turn: CompletedTurn }) {
   const components = buildTurnComponents(turn.citations);
 
   return (
-    <div className="space-y-3 rounded-lg border border-border/50 bg-card/50 p-5">
-      <div className="flex items-start gap-3">
-        <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground text-[10px] font-bold">
-          Q
-        </div>
-        <p className="font-semibold leading-snug">{turn.query}</p>
-      </div>
+    <div className="space-y-3 rounded-[16px] border border-border bg-surface-2 px-6 py-5">
+      <h2 className="font-serif text-xl font-normal leading-snug">{turn.query}</h2>
 
-      <article className="prose prose-neutral dark:prose-invert max-w-none pl-9 text-sm">
+      <article aria-label={`Answer to: ${turn.query}`}>
         <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
           {turn.answer}
         </ReactMarkdown>
       </article>
 
       {turn.citations.length > 0 && (
-        <div className="pl-9">
+        <div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {turn.citations.map((c) => (
               <CitationCard key={c.id} citation={c} />
@@ -147,6 +141,9 @@ export default function HomePage() {
     sessionId,
     isStreaming,
     error,
+    subQueries,
+    agentEvents,
+    agentSummary,
     startResearch,
     startFollowUp,
     reset,
@@ -160,18 +157,17 @@ export default function HomePage() {
   const resultsRef = useRef<HTMLDivElement>(null);
 
   const [currentQuery, setCurrentQuery] = useState("");
+  const [currentDepth, setCurrentDepth] = useState<ResearchDepth>("standard");
   const [pastTurns, setPastTurns] = useState<CompletedTurn[]>([]);
   const turnCounter = useRef(0);
   const anonSessionIdRef = useRef<string | null>(null);
   const savedTurnRef = useRef(false);
 
+  // Entering the workspace: start at the top of it.
   useEffect(() => {
     if (isActive && pastTurns.length === 0) {
       requestAnimationFrame(() => {
-        resultsRef.current?.scrollIntoView({
-          behavior: "smooth",
-          block: "start",
-        });
+        resultsRef.current?.scrollIntoView({ block: "start" });
       });
     }
   }, [isActive, pastTurns.length]);
@@ -194,6 +190,7 @@ export default function HomePage() {
       anonSessionIdRef.current = null;
       savedTurnRef.current = false;
       setCurrentQuery(query);
+      setCurrentDepth(depth);
       startResearch(query, sources, depth);
     },
     [startResearch],
@@ -215,9 +212,9 @@ export default function HomePage() {
 
       savedTurnRef.current = false;
       setCurrentQuery(query);
-      startFollowUp(sessionId, query);
+      startFollowUp(sessionId, query, currentDepth);
     },
-    [sessionId, currentQuery, tokens, citations, startFollowUp],
+    [sessionId, currentQuery, currentDepth, tokens, citations, startFollowUp],
   );
 
   const handleRetry = useCallback(() => {
@@ -229,61 +226,63 @@ export default function HomePage() {
     reset();
   }, [reset]);
 
-  return (
-    <div>
-      <V2Effects />
-      <V2Landing isStreaming={isStreaming} onSubmit={handleSubmit} />
+  if (!isActive) {
+    return (
+      <Landing
+        isStreaming={isStreaming}
+        onSubmit={handleSubmit}
+        signedIn={isAuthenticated}
+      />
+    );
+  }
 
-      {isActive && (
-        <div
-          ref={resultsRef}
-          style={{
-            position: "relative",
-            zIndex: 2,
-            padding: "0 1.5rem 6rem",
-            maxWidth: 1100,
-            margin: "0 auto",
-          }}
-        >
-          {pastTurns.length > 0 && (
-            <div className="mb-6 space-y-4">
+  return (
+    <div ref={resultsRef} className="min-h-full">
+      <ResearchView
+        phase={phase}
+        tokens={tokens}
+        citations={citations}
+        sourceStatuses={sourceStatuses}
+        subQueries={subQueries}
+        agentEvents={agentEvents}
+        agentSummary={agentSummary}
+        isStreaming={isStreaming}
+        error={error}
+        onRetry={handleRetry}
+        query={currentQuery}
+        depth={currentDepth}
+        onNewResearch={handleRetry}
+        before={
+          pastTurns.length > 0 ? (
+            <div className="space-y-4">
               {pastTurns.map((turn) => (
                 <PastTurnView key={turn.id} turn={turn} />
               ))}
             </div>
-          )}
-
-          <ResearchView
-            phase={phase}
-            tokens={tokens}
-            citations={citations}
-            sourceStatuses={sourceStatuses}
-            isStreaming={isStreaming}
-            error={error}
-            onRetry={handleRetry}
-          />
-
-          {isComplete && (
-            <div className="mt-6 space-y-4">
-              {!isAuthenticated && (
-                <div className="flex items-center justify-center gap-3 rounded-lg border border-dashed border-border bg-muted/30 px-4 py-3">
-                  <p className="text-sm text-muted-foreground">
-                    Sign in to save this research and access it later.
-                  </p>
-                  <SignInToSave />
-                </div>
-              )}
-              {sessionId && (
-                <FollowUpInput
-                  sessionId={sessionId}
-                  isStreaming={isStreaming}
-                  onSubmit={handleFollowUp}
-                />
-              )}
-            </div>
-          )}
-        </div>
-      )}
+          ) : null
+        }
+      >
+        {isComplete && (
+          <div className="space-y-4">
+            {!isAuthenticated && (
+              <div className="flex flex-wrap items-center justify-center gap-3 rounded-[16px] border border-dashed border-border px-4 py-3">
+                <p className="text-sm text-muted-foreground">
+                  Sign in to save this research and come back to it later.
+                </p>
+                <SignInToSave />
+              </div>
+            )}
+            {sessionId && (
+              <FollowUpInput
+                sessionId={sessionId}
+                isStreaming={isStreaming}
+                onSubmit={handleFollowUp}
+                depth={currentDepth}
+              />
+            )}
+          </div>
+        )}
+      </ResearchView>
     </div>
   );
 }

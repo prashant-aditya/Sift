@@ -1,6 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 
-const PROTECTED_PREFIXES = ["/session", "/knowledge", "/dashboard", "/settings"];
+const PROTECTED_PREFIXES = ["/session", "/knowledge", "/library", "/dashboard", "/settings"];
 
 function isProtectedRoute(pathname: string): boolean {
   return PROTECTED_PREFIXES.some(
@@ -47,6 +47,7 @@ export const config = {
   matcher: [
     "/session/:path*",
     "/knowledge/:path*",
+    "/library/:path*",
     "/dashboard/:path*",
     "/settings/:path*",
   ],

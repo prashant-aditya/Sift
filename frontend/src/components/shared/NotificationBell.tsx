@@ -8,6 +8,7 @@ import {
   RefreshCw,
   AlertTriangle,
   Check,
+  CheckCheck,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -51,7 +52,7 @@ function getNotificationHref(n: Notification): string {
 
 export function NotificationBell() {
   const router = useRouter();
-  const { notifications, unreadCount, markAsRead, isLoading } =
+  const { notifications, unreadCount, markAsRead, markAllAsRead, refresh, isLoading } =
     useNotifications();
 
   const recent = useMemo(() => notifications.slice(0, 10), [notifications]);
@@ -62,7 +63,11 @@ export function NotificationBell() {
   }
 
   return (
-    <DropdownMenu>
+    <DropdownMenu
+      onOpenChange={(open) => {
+        if (open) void refresh();
+      }}
+    >
       <DropdownMenuTrigger
         render={
           <Button
@@ -89,12 +94,26 @@ export function NotificationBell() {
         )}
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent align="end" side="bottom" sideOffset={8}>
+      <DropdownMenuContent
+        align="end"
+        side="bottom"
+        sideOffset={8}
+        className="w-[min(22rem,calc(100vw-2rem))]"
+      >
         {/* Base UI requires group labels to sit inside a group. */}
         <DropdownMenuGroup>
           <DropdownMenuLabel>Notifications</DropdownMenuLabel>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
+        {unreadCount > 0 && (
+          <>
+            <DropdownMenuItem onClick={() => void markAllAsRead()}>
+              <CheckCheck className="size-4" />
+              Mark all as read
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
 
         {recent.length === 0 ? (
           <div className="px-2 py-2 text-sm text-muted-foreground">

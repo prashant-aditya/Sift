@@ -1,7 +1,8 @@
 import { getCurrentSession } from "@/lib/auth-session";
 
-const API_BASE =
+export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE = API_BASE_URL;
 
 export class ApiError extends Error {
   constructor(

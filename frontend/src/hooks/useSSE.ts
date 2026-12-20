@@ -53,7 +53,7 @@ export function useSSE(options: UseSSEOptions): UseSSEReturn {
 
       let res: Response;
       if (shouldUseMock()) {
-        res = createMockResponse();
+        res = createMockResponse(body);
       } else {
         // Resolved per connection so retries pick up a refreshed token.
         const authHeaders = await getAuthHeaders();

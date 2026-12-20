@@ -5,17 +5,21 @@ import { Send, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import type { ResearchDepth } from "@/types/research";
 
 interface FollowUpInputProps {
   sessionId: string;
   isStreaming: boolean;
   onSubmit: (query: string) => void;
+  /** The depth follow-ups run at; named in the field unless standard. */
+  depth?: ResearchDepth;
 }
 
 export function FollowUpInput({
   sessionId,
   isStreaming,
   onSubmit,
+  depth,
 }: FollowUpInputProps) {
   const [query, setQuery] = useState("");
 
@@ -42,8 +46,7 @@ export function FollowUpInput({
   return (
     <div
       className={cn(
-        "flex items-center gap-2 rounded-xl border bg-card p-2",
-        "shadow-sm transition-shadow focus-within:shadow-md motion-reduce:transition-none",
+        "flex items-center gap-2 rounded-[18px] border bg-card p-2 pl-3 shadow-[0_12px_40px_-12px_rgba(0,0,0,0.55)]",
         isDisabled && "opacity-60",
       )}
       data-session-id={sessionId}
@@ -56,15 +59,19 @@ export function FollowUpInput({
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={handleKeyDown}
-        placeholder="Ask a follow-up..."
+        placeholder={
+          depth && depth !== "standard"
+            ? `Ask a follow-up question · ${depth === "deep" ? "Deep" : "Quick"} research`
+            : "Ask a follow-up question…"
+        }
         disabled={isDisabled}
-        className="border-0 bg-transparent shadow-none focus-visible:ring-0"
+        className="h-10 border-0 bg-transparent text-[15px] shadow-none focus-visible:ring-0 dark:bg-transparent"
       />
       <Button
         size="icon"
         onClick={handleSubmit}
         disabled={!canSend}
-        className="shrink-0 size-9"
+        className="size-10 shrink-0 rounded-full"
         aria-label="Send follow-up question"
       >
         {isStreaming ? (

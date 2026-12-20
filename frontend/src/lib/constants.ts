@@ -132,6 +132,7 @@ export const ROUTES = {
   dashboard: "/dashboard",
   settings: "/settings",
   schedules: "/settings/schedules",
+  library: "/library",
   login: "/auth/login",
   signup: "/auth/signup",
 } as const;

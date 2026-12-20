@@ -6,13 +6,16 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Github, Loader2, LogIn, AlertCircle } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { AlertCircle, Github, Loader2, Lock, Mail } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
-import { cn } from "@/lib/utils";
+import {
+  AuthCard,
+  AuthDivider,
+  AuthField,
+  authLinkClass,
+  authPrimaryClass,
+  authSecondaryClass,
+} from "@/components/auth/AuthLayout";
 
 const loginSchema = z.object({
   email: z.string().email("Please enter a valid email address"),
@@ -60,103 +63,75 @@ export function LoginForm() {
   }
 
   return (
-    <Card className="w-full max-w-md">
-      <CardHeader className="text-center">
-        <CardTitle className="text-2xl font-bold">Welcome back</CardTitle>
-        <CardDescription>Sign in to your Sift account</CardDescription>
-      </CardHeader>
-
-      <CardContent>
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          {serverError && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2.5 text-sm text-destructive"
-            >
-              <AlertCircle className="mt-0.5 size-4 shrink-0" />
-              <span>{serverError}</span>
-            </div>
-          )}
-
-          <div className="space-y-1.5">
-            <Label htmlFor="login-email">Email</Label>
-            <Input
-              id="login-email"
-              type="email"
-              placeholder="you@example.com"
-              autoComplete="email"
-              aria-invalid={!!errors.email}
-              {...register("email")}
-            />
-            {errors.email && (
-              <p className="text-xs text-destructive">{errors.email.message}</p>
-            )}
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="login-password">Password</Label>
-            <Input
-              id="login-password"
-              type="password"
-              placeholder="••••••••"
-              autoComplete="current-password"
-              aria-invalid={!!errors.password}
-              {...register("password")}
-            />
-            {errors.password && (
-              <p className="text-xs text-destructive">{errors.password.message}</p>
-            )}
-          </div>
-
-          <Button
-            type="submit"
-            className="w-full"
-            disabled={isSubmitting}
+    <AuthCard
+      title="Welcome back"
+      description="Sign in to save sessions and build your knowledge graph."
+    >
+      <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-[18px]" noValidate>
+        {serverError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-xl border border-destructive/50 bg-destructive/10 px-3 py-2.5 text-sm text-destructive"
           >
-            {isSubmitting ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <LogIn className="size-4" />
-            )}
-            {isSubmitting ? "Signing in..." : "Sign in"}
-          </Button>
-        </form>
-
-        <div className="relative my-5">
-          <div className="absolute inset-0 flex items-center">
-            <div className="w-full border-t border-border" />
+            <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <span>{serverError}</span>
           </div>
-          <div className="relative flex justify-center text-xs uppercase">
-            <span className="bg-card px-2 text-muted-foreground">
-              Or continue with
-            </span>
-          </div>
-        </div>
+        )}
+        <AuthField
+          id="login-email"
+          label="Email"
+          icon={Mail}
+          type="email"
+          placeholder="you@example.com"
+          autoComplete="email"
+          error={errors.email?.message}
+          {...register("email")}
+        />
+        <AuthField
+          id="login-password"
+          label="Password"
+          icon={Lock}
+          type="password"
+          placeholder="Your password"
+          autoComplete="current-password"
+          error={errors.password?.message}
+          {...register("password")}
+        />
+        <button type="submit" className={authPrimaryClass} disabled={isSubmitting}>
+          {isSubmitting && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+          {isSubmitting ? "Signing in…" : "Sign in"}
+        </button>
+      </form>
 
-        <Button
-          variant="outline"
-          className="w-full"
-          onClick={handleGitHub}
-          disabled={isGitHubLoading || isSubmitting}
-        >
-          {isGitHubLoading ? (
-            <Loader2 className="size-4 animate-spin" />
-          ) : (
-            <Github className="size-4" />
-          )}
-          GitHub
-        </Button>
+      <AuthDivider />
 
-        <p className={cn("mt-5 text-center text-sm text-muted-foreground")}>
-          Don&apos;t have an account?{" "}
-          <Link
-            href="/auth/signup"
-            className="font-medium text-primary underline-offset-4 hover:underline"
-          >
-            Sign up
-          </Link>
-        </p>
-      </CardContent>
-    </Card>
+      <button
+        type="button"
+        className={authSecondaryClass}
+        onClick={handleGitHub}
+        disabled={isGitHubLoading || isSubmitting}
+      >
+        {isGitHubLoading ? (
+          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+        ) : (
+          <Github className="size-4" aria-hidden="true" />
+        )}
+        Continue with GitHub
+      </button>
+
+      <p className="mt-1 text-center text-[13px] text-muted-foreground">
+        New here?{" "}
+        <Link href="/auth/signup" className={authLinkClass}>
+          Create an account
+        </Link>
+      </p>
+      <p className="border-t pt-3.5 text-center text-xs leading-normal text-muted-foreground">
+        You can also{" "}
+        <Link href="/" className={authLinkClass}>
+          research without an account
+        </Link>
+        ; sessions then stay in this browser only.
+      </p>
+    </AuthCard>
   );
 }

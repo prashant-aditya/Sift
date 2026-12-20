@@ -1,27 +1,28 @@
 import type { Metadata } from "next";
-import { Syne, Syne_Mono, Cormorant_Garamond } from "next/font/google";
+import { Inter, JetBrains_Mono, Playfair_Display } from "next/font/google";
 import { ThemeProvider } from "@/components/providers/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/sonner";
 import { AppShell } from "@/components/layout/AppShell";
 import "./globals.css";
-import "./sift-v2.css";
 
-const syne = Syne({ variable: "--font-sans", subsets: ["latin"] });
-const syneMono = Syne_Mono({
-  variable: "--font-sift-mono",
+// The app's only fonts, loaded once (design spec: Inter for UI and reading,
+// Playfair Display for editorial headings, JetBrains Mono for domains, ids,
+// timestamps and code). globals.css maps Tailwind's font-sans, font-serif and
+// font-mono to these variables; no page sets its own family.
+const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
+const playfair = Playfair_Display({
+  variable: "--font-playfair",
   subsets: ["latin"],
-  weight: "400",
-});
-const cormorant = Cormorant_Garamond({
-  variable: "--font-sift-serif",
-  subsets: ["latin"],
-  weight: ["300", "400", "600"],
   style: ["normal", "italic"],
+});
+const jetbrainsMono = JetBrains_Mono({
+  variable: "--font-jetbrains",
+  subsets: ["latin"],
 });
 
 export const metadata: Metadata = {
-  title: "Sift — AI Deep Research Engine",
+  title: "Sift — Knowledge, connected",
   description:
     "Research any topic with AI-powered multi-source search and streaming cited answers.",
 };
@@ -32,13 +33,15 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body
-        className={`${syne.variable} ${syneMono.variable} ${cormorant.variable} antialiased`}
-      >
+    <html
+      lang="en"
+      suppressHydrationWarning
+      className={`${inter.variable} ${playfair.variable} ${jetbrainsMono.variable}`}
+    >
+      <body className="antialiased">
         <ThemeProvider
           attribute="class"
-          defaultTheme="system"
+          defaultTheme="dark"
           enableSystem
           disableTransitionOnChange
         >

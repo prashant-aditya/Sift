@@ -3,6 +3,7 @@
 import { useState, useCallback, useRef } from "react";
 import { useSSE } from "./useSSE";
 import { sseUrl } from "@/lib/api";
+import { notifySessionsChanged } from "@/lib/sessions";
 import { SOURCE_MAP, SOURCES } from "@/lib/constants";
 import { sourceDisplayName } from "@/hooks/useSources";
 import type {
@@ -18,7 +19,11 @@ import type {
   CompleteEventData,
   ErrorEventData,
 } from "@/types/research";
-import type { AgentEvent } from "@/types/agent";
+import type {
+  AgentActionEventData,
+  AgentEvent,
+  AgentRunSummary,
+} from "@/types/agent";
 
 interface UseResearchReturn {
   phase: ResearchPhase;
@@ -27,6 +32,10 @@ interface UseResearchReturn {
   sourceStatuses: SourceStatus[];
   sessionId: string | null;
   agentEvents: AgentEvent[];
+  /** Deep research: how the agent's run went (from `complete`). */
+  agentSummary: AgentRunSummary | null;
+  /** The focused searches the question was split into (from "decomposed"). */
+  subQueries: string[];
   error: string | null;
   isStreaming: boolean;
   startResearch: (
@@ -34,7 +43,11 @@ interface UseResearchReturn {
     sources: string[],
     depth: ResearchDepth,
   ) => void;
-  startFollowUp: (sessionId: string, query: string) => void;
+  startFollowUp: (
+    sessionId: string,
+    query: string,
+    depth?: ResearchDepth,
+  ) => void;
   reset: () => void;
 }
 
@@ -78,6 +91,32 @@ function parseEventData<T>(raw: string): T {
   return JSON.parse(raw) as T;
 }
 
+const AGENT_EVENT_TYPES: Record<string, AgentEvent["type"]> = {
+  agent_thinking: "thinking",
+  agent_action: "action",
+  agent_action_complete: "action_complete",
+  agent_evaluation: "evaluation",
+};
+
+/** An `agent_*` SSE event, stamped with when it arrived; `null` when it
+ * isn't one or its data is unusable. */
+export function parseAgentEvent(
+  eventType: string,
+  raw: string,
+  at: number = Date.now(),
+): AgentEvent | null {
+  const type = AGENT_EVENT_TYPES[eventType];
+  if (!type) return null;
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!data || typeof data !== "object") return null;
+  return { type, data, at } as AgentEvent;
+}
+
 export function useResearch(): UseResearchReturn {
   const [phase, setPhase] = useState<ResearchPhase>("idle");
   const [tokens, setTokens] = useState("");
@@ -85,6 +124,11 @@ export function useResearch(): UseResearchReturn {
   const [sourceStatuses, setSourceStatuses] = useState<SourceStatus[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [agentEvents, setAgentEvents] = useState<AgentEvent[]>([]);
+  const [agentSummary, setAgentSummary] = useState<AgentRunSummary | null>(null);
+  // Deep research: the agent says which sources each step searches, so
+  // only those show as searching.
+  const agentModeRef = useRef(false);
+  const [subQueries, setSubQueries] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const tokensRef = useRef("");
@@ -95,9 +139,13 @@ export function useResearch(): UseResearchReturn {
       switch (eventType) {
         case "status": {
           const payload = parseEventData<StatusEventData>(raw);
+          if (payload.phase === "planning") agentModeRef.current = true;
           setPhase(payload.phase);
+          if (Array.isArray(payload.sub_queries)) {
+            setSubQueries(payload.sub_queries.filter((q) => typeof q === "string"));
+          }
 
-          if (payload.phase === "searching") {
+          if (payload.phase === "searching" && !agentModeRef.current) {
             setSourceStatuses((prev) =>
               prev.map((s) =>
                 s.status === "waiting" ? { ...s, status: "searching" } : s,
@@ -151,6 +199,9 @@ export function useResearch(): UseResearchReturn {
         setSourceStatuses((prev) => settlePendingSources(prev, "skipped"));
           setCitations(payload.citations);
           setSessionId(payload.session_id);
+          setAgentSummary(payload.agent ?? null);
+          // A signed-in run saved (or extended) a session: refresh the sidebar.
+          if (payload.session_id) notifySessionsChanged();
           break;
         }
 
@@ -162,39 +213,30 @@ export function useResearch(): UseResearchReturn {
           break;
         }
 
-        case "agent_thinking": {
-          const data = parseEventData<AgentEvent["data"]>(raw);
-          setAgentEvents((prev) => [
-            ...prev,
-            { type: "thinking", data } as AgentEvent,
-          ]);
-          break;
-        }
-
-        case "agent_action": {
-          const data = parseEventData<AgentEvent["data"]>(raw);
-          setAgentEvents((prev) => [
-            ...prev,
-            { type: "action", data } as AgentEvent,
-          ]);
-          break;
-        }
-
-        case "agent_action_complete": {
-          const data = parseEventData<AgentEvent["data"]>(raw);
-          setAgentEvents((prev) => [
-            ...prev,
-            { type: "action_complete", data } as AgentEvent,
-          ]);
-          break;
-        }
-
+        case "agent_thinking":
+        case "agent_action":
+        case "agent_action_complete":
         case "agent_evaluation": {
-          const data = parseEventData<AgentEvent["data"]>(raw);
-          setAgentEvents((prev) => [
-            ...prev,
-            { type: "evaluation", data } as AgentEvent,
-          ]);
+          const agentEvent = parseAgentEvent(eventType, raw);
+          if (!agentEvent) break;
+          agentModeRef.current = true;
+          setAgentEvents((prev) => [...prev, agentEvent]);
+          if (agentEvent.type === "action") {
+            const searched = new Set(
+              ((agentEvent.data as AgentActionEventData).sources ?? []).map(
+                normalizeSourceName,
+              ),
+            );
+            if (searched.size > 0) {
+              setSourceStatuses((prev) =>
+                prev.map((s) =>
+                  s.status === "waiting" && searched.has(s.name)
+                    ? { ...s, status: "searching" }
+                    : s,
+                ),
+              );
+            }
+          }
           break;
         }
       }
@@ -208,7 +250,8 @@ export function useResearch(): UseResearchReturn {
     url: "",
     method: "POST",
     onEvent: handleEvent,
-    onOpen: () => setPhase("decomposing"),
+    // Keep a phase the request already set (Deep research starts at "planning").
+    onOpen: () => setPhase((p) => (p === "idle" ? "decomposing" : p)),
     onClose: () => {},
   });
 
@@ -219,8 +262,11 @@ export function useResearch(): UseResearchReturn {
     setSourceStatuses([]);
     setSessionId(null);
     setAgentEvents([]);
+    setAgentSummary(null);
+    setSubQueries([]);
     setError(null);
     tokensRef.current = "";
+    agentModeRef.current = false;
   }, []);
 
   const startResearch = useCallback(
@@ -229,7 +275,7 @@ export function useResearch(): UseResearchReturn {
       resetState();
 
       setSourceStatuses(buildInitialSourceStatuses(sources));
-      setPhase("decomposing");
+      setPhase(depth === "deep" ? "planning" : "decomposing");
 
       sseStart({
         url: sseUrl("/api/v1/research"),
@@ -240,19 +286,22 @@ export function useResearch(): UseResearchReturn {
   );
 
   const startFollowUp = useCallback(
-    (sid: string, query: string) => {
+    (sid: string, query: string, depth?: ResearchDepth) => {
       sseAbort();
 
       setTokens("");
       setCitations([]);
       setAgentEvents([]);
+      setAgentSummary(null);
+      setSubQueries([]);
       setError(null);
       tokensRef.current = "";
-      setPhase("decomposing");
+      agentModeRef.current = false;
+      setPhase(depth === "deep" ? "planning" : "decomposing");
 
       sseStart({
         url: sseUrl(`/api/v1/research/${sid}/followup`),
-        body: { query },
+        body: depth ? { query, depth } : { query },
       });
     },
     [sseStart, sseAbort],
@@ -270,6 +319,8 @@ export function useResearch(): UseResearchReturn {
     sourceStatuses,
     sessionId,
     agentEvents,
+    agentSummary,
+    subQueries,
     error,
     isStreaming: isConnected,
     startResearch,

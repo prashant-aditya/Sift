@@ -365,7 +365,7 @@ The frontend is developed independently from the backend. Where the backend isn'
   - Fetches from `GET /api/v1/sessions` (with mock fallback)
 - [x] Create `components/layout/AppShell.tsx`:
   - Full viewport height (`h-dvh`) flex layout: sidebar (left) + content column (Header + scrollable main) (right)
-  - Sidebar width: `280px` on desktop, hidden when collapsed (animated `transition-[width]`)
+  - Sidebar width: `280px` on desktop, hidden when collapsed (animated `transition-[width]`). *Redesign (M4.5): now a 240 px rail, per the design spec's 220–260 px.*
   - Only visible when authenticated (sidebar hidden for anonymous users)
   - Sidebar header: "Sessions" label + `PanelLeftClose` collapse button
   - Collapsed state: expand button rendered via `sidebarToggleSlot` in Header
@@ -579,7 +579,7 @@ The frontend is developed independently from the backend. Where the backend isn'
 ### Phase 2 Exit Criteria
 
 - [ ] All 7 days (Days 8–14) completed
-- [ ] AppShell: authenticated users see 280px collapsible session sidebar; anonymous users see clean header only
+- [x] AppShell: authenticated users see 280px collapsible session sidebar (240 px since the M4.5 redesign); anonymous users see clean header only — checked signed in and signed out on `/` and `/dashboard`, including collapse/expand and the mobile menu (`e2e/app-shell.spec.ts`); a collapsed sidebar is `inert`, so its links leave the tab order
 - [ ] Session sidebar loads, groups by date (Today/Yesterday/This Week/Older), click to view
 - [ ] Session detail page shows full conversation with past turns (query bubble + markdown + citations)
 - [ ] Follow-up questions stream below previous answer; conversation grows with `PastTurnView`
@@ -833,22 +833,22 @@ The frontend is developed independently from the backend. Where the backend isn'
 - [x] Fix any remaining issues
 
 **Checkpoint:**
-- [x] Phase 3 exit criteria met (below)
+- [x] Phase 3 exit criteria met (below) — the last row, "responsive and dark-mode", was met by the M4.5 redesign
 
 ---
 
 ### Phase 3 Exit Criteria
 
-- [ ] All 10 days (Days 15–24) completed
+- [x] All 10 days (Days 15–24) completed
 - [x] Knowledge graph renders <1s with 200 nodes, interactive (drag/zoom/click/hover) — first frame 110–250 ms after data in `next dev` (`e2e/knowledge.spec.ts`)
 - [x] Entity detail panel shows all fields with working navigation — aliases, stats, research timeline linking to sessions, related entities (`GET /knowledge/entities/{name}`)
 - [x] Graph filters work (type, session, min mentions) — checked in mock mode and against the real backend (`e2e/knowledge-live.spec.ts`)
-- [ ] Dashboard shows 5 chart/stat components with real or mock data
+- [x] Dashboard shows 5 chart/stat components with real or mock data — real data from `GET /analytics`; sample data only in mock mode; an empty state for a new account (`e2e/phase3-live.spec.ts`)
 - [x] Export triggers file downloads (Markdown, JSON, Obsidian) — Markdown, JSON and the Obsidian ZIP download from the real backend, with loading/success/error toasts (`e2e/export.spec.ts`); the vault's wikilinks are checked by the backend tests
-- [ ] Share dialog generates and copies link
-- [ ] Scheduled research UI: create, edit, pause, delete
-- [ ] Notification bell with unread count and dropdown
-- [ ] All pages responsive and dark-mode compatible
+- [x] Share dialog generates and copies link — checked with a second signed-in user: the viewer link opens read-only, the session appears in their sidebar marked Shared, and the owner sees them under People with access and can remove them or turn links off
+- [x] Scheduled research UI: create, edit, pause, delete — against the real backend, plus "Run now"; a run creates a session tagged Scheduled and a notification that opens it
+- [x] Notification bell with unread count and dropdown — real notifications, refreshed when opened, "Mark all as read"
+- [x] All pages responsive and dark-mode compatible — M4.5 redesign: the landing's own styles are gone, and one set of theme tokens drives every page. `e2e/layout.spec.ts` checks 9 pages at 390, 768, 1280 and 1440 px (no sideways scroll, no overlapping controls, no clipped text), signed out in mock mode and signed in against the real backend; every page was reviewed in dark (the default) and light
 
 ---
 ---
@@ -863,7 +863,7 @@ The frontend is developed independently from the backend. Where the backend isn'
 
 **Goal:** Users can watch the agent think during research via a collapsible panel.
 
-- [ ] Create `components/agent/AgentThinking.tsx`:
+- [x] Create `components/agent/AgentThinking.tsx`:
   - Collapsible panel above the streaming answer (hidden by default)
   - "Show agent reasoning" toggle button (off by default, for power users)
   - Shows agent reasoning steps in real-time as `agent_*` SSE events arrive
@@ -878,14 +878,21 @@ The frontend is developed independently from the backend. Where the backend isn'
   - Steps appear with subtle fade-in animation
   - Each step expandable to show full reasoning text
   - Uses `Collapsible`, `Badge`, `ScrollArea` from shadcn
-- [ ] Wire to `useResearch` hook: consume `agent_thinking`, `agent_action`, `agent_action_complete`, `agent_evaluation` events
+- [x] Wire to `useResearch` hook: consume `agent_thinking`, `agent_action`, `agent_action_complete`, `agent_evaluation` events
 
 **Checkpoint:**
-- [ ] Toggle shows/hides reasoning panel
-- [ ] Agent steps appear in real-time during research
-- [ ] Color coding matches agent type
-- [ ] Expandable for full reasoning text
-- [ ] Hidden by default — clean UX for casual users
+- [x] Toggle shows/hides reasoning panel
+- [x] Agent steps appear in real-time during research
+- [x] Color coding matches agent type
+- [x] Expandable for full reasoning text
+- [x] Hidden by default — clean UX for casual users
+
+**Built (M5):** `components/agent/AgentThinking.tsx`, `lib/agents.ts` (`AGENT_CONFIG`, step grouping, labels), `useResearch` (`agentEvents` stamped with `at`, `agentSummary` from `complete`), mock agent stream for `depth: "deep"`. Tests: `agents.test.ts`, `AgentThinking.test.tsx`, `mock-sse.test.ts`, `useResearch.test.ts`, `e2e/agent.spec.ts` (mock), `e2e/agent-live.spec.ts` (real backend: a Deep search and a Deep follow-up), plus the layout check at 390–1440 px.
+- Sits between the progress line and the answer, on the research page and in the session page's follow-up block. The switch is off by default and remembered in this browser (`sift:show-agent-reasoning`).
+- Lucide icons instead of emoji (the design spec allows no emoji): Coordinator `Brain`, Academic `BookOpen`, Practitioner `MessageSquare`, Fact-checker `CircleCheck`; badge colours are slate / blue / amber / green.
+- One row per step (thinking, action, result and confidence together) rather than one row per event, so a 3-step run reads as 3 rows. Each row shows the reasoning (two lines until expanded), the result, and "Confidence N% · keep researching / ready to answer"; "Full reasoning" opens the claim, topic, queries, sources and remaining gaps.
+- The step list is a `role="log"` that follows new steps unless the reader has scrolled up, and never scrolls the page. Fade-in only when reduced motion is off.
+- Follow-ups use the depth from Settings → Research defaults, so a Deep default makes follow-ups Deep too.
 
 ---
 
@@ -924,15 +931,15 @@ The frontend is developed independently from the backend. Where the backend isn'
 - [ ] Update `NotificationBell` to include proactive suggestion notifications
 
 **Afternoon — Reusable EmptyState:**
-- [ ] Create `components/shared/EmptyState.tsx`:
+- [x] Create `components/shared/EmptyState.tsx`:
   - Props: `icon`, `title`, `description`, `action?` (button)
   - Used on: knowledge graph (no entities), dashboard (no data), sessions (no history), schedules (none created)
-- [ ] Apply to all pages that need empty states
+- [x] Apply to all pages that need empty states — knowledge graph, dashboard, session sidebar, schedules, and no search results
 
 **Checkpoint:**
 - [ ] Suggestion cards render on dashboard with mock or real data
 - [ ] "Research Now" triggers research
-- [ ] EmptyState renders on all pages when no data
+- [x] EmptyState renders on all pages when no data — checked live with a new account (`e2e/phase3-live.spec.ts`)
 
 ---
 

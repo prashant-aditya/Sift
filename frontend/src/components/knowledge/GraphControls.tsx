@@ -12,6 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { Session } from "@/types/session";
+import { ENTITY_TYPE_COLORS } from "@/lib/constants";
 
 export interface GraphControlsValue {
   selectedSessionId: string | null;
@@ -50,12 +51,10 @@ export function GraphControls({
   const sliderValue = [Math.max(0, Math.min(sliderMax, value.minMentions))];
 
   return (
-    <div className="space-y-4 rounded-xl border bg-card p-4">
+    <div className="space-y-4 rounded-card border bg-card p-4">
       <div className="space-y-1">
-        <div className="text-sm font-medium">Filters</div>
-        <div className="text-xs text-muted-foreground">
-          Changes apply instantly to the graph.
-        </div>
+        <h2 className="text-[13px] font-semibold">Filters</h2>
+        <p className="text-xs text-muted-foreground">Changes apply instantly.</p>
       </div>
 
       <div className="space-y-2">
@@ -86,7 +85,7 @@ export function GraphControls({
 
       <div className="space-y-2">
         <Label className="text-xs text-muted-foreground">Entity types</Label>
-        <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+        <div className="flex flex-col gap-2">
           {typeRows.map(({ type, count }) => {
             const checked = value.selectedTypes.has(type);
             return (
@@ -101,8 +100,13 @@ export function GraphControls({
                   }}
                   aria-label={`Toggle entity type ${type}`}
                 />
-                <span className="truncate">{type}</span>
-                <span className="ml-auto text-xs text-muted-foreground">{count}</span>
+                <span
+                  className="size-2 shrink-0 rounded-full"
+                  style={{ background: ENTITY_TYPE_COLORS[type]?.color ?? "var(--primary)" }}
+                  aria-hidden="true"
+                />
+                <span className="min-w-0 flex-1 truncate capitalize">{type}</span>
+                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{count}</span>
               </label>
             );
           })}

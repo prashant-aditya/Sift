@@ -10,6 +10,8 @@ interface UseNotificationsReturn {
   notifications: Notification[];
   unreadCount: number;
   markAsRead: (id: string) => Promise<void>;
+  markAllAsRead: () => Promise<void>;
+  refresh: () => Promise<void>;
   isLoading: boolean;
 }
 
@@ -77,6 +79,28 @@ export function useNotifications(): UseNotificationsReturn {
     }
   }, []);
 
-  return { notifications, unreadCount, markAsRead, isLoading };
+  const markAllAsRead = useCallback(async () => {
+    let unreadIds: string[] = [];
+    setNotifications((prev) => {
+      unreadIds = prev.filter((n) => !n.is_read).map((n) => n.id);
+      return prev.map((n) => ({ ...n, is_read: true }));
+    });
+    try {
+      await apiFetch("/api/v1/notifications/read-all", { method: "POST" });
+    } catch {
+      setNotifications((prev) =>
+        prev.map((n) => (unreadIds.includes(n.id) ? { ...n, is_read: false } : n)),
+      );
+    }
+  }, []);
+
+  return {
+    notifications,
+    unreadCount,
+    markAsRead,
+    markAllAsRead,
+    refresh: fetchNotifications,
+    isLoading,
+  };
 }
 
