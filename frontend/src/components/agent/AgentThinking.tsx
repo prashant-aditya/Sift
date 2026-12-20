@@ -15,6 +15,7 @@ import {
   agentActionLabel,
   agentConfig,
   describeLatestStep,
+  describeRunSummary,
   formatConfidence,
   formatStepTime,
   groupAgentSteps,
@@ -46,7 +47,11 @@ const CLAMP_AT = 140;
 function stepDetails(step: AgentStepView): string[] {
   const out: string[] = [];
   const a = step.action;
+  if (a?.agents?.length) {
+    for (const d of a.agents) out.push(`${agentConfig(d.agent).label}: ${d.reason}`);
+  }
   if (a?.claim) out.push(`Claim: ${a.claim}`);
+  if (a?.from_agent) out.push(`From: ${agentConfig(a.from_agent).label} agent`);
   if (a?.topic) out.push(`Topic: ${a.topic}`);
   if (a?.queries?.length && a.action !== "expand") {
     out.push(`${a.queries.length === 1 ? "Query" : "Queries"}: ${a.queries.join(" · ")}`);
@@ -200,9 +205,7 @@ export function AgentThinking({
   if (steps.length === 0) return null;
 
   const latest = steps[steps.length - 1];
-  const headline = summary
-    ? `${summary.iterations} ${summary.iterations === 1 ? "step" : "steps"} · ${formatConfidence(summary.confidence)} confident${summary.insufficient ? " · limited evidence" : ""}`
-    : describeLatestStep(latest, answering);
+  const headline = summary ? describeRunSummary(summary) : describeLatestStep(latest, answering);
 
   const toggle = (value: boolean) => {
     setOverride(value);

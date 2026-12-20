@@ -44,8 +44,10 @@ test.describe("real backend", () => {
       headers: { authorization: `Bearer ${process.env.E2E_API_TOKEN}` },
     });
     const { data } = await sessions.json();
-    expect(data.length).toBeGreaterThan(0);
-    const session = data[0];
+    // Sessions are named after their first question, so an "Untitled
+    // session" has no answers yet (e.g. a run that failed): skip those.
+    const session = data.find((s: { name: string }) => s.name !== "Untitled session");
+    expect(session).toBeTruthy();
 
     await page.goto(`/session/${session.id}`);
     // The session title (h1); a turn heading can repeat it, since new

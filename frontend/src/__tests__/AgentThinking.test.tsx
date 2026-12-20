@@ -130,4 +130,54 @@ describe("AgentThinking", () => {
       "3 steps · 32% confident · limited evidence",
     );
   });
+
+  it("shows the coordinator handing the question to specialists", async () => {
+    render(
+      <AgentThinking
+        events={[
+          ev("thinking", { agent: "coordinator", iteration: 1, reasoning: "Two approaches compared." }),
+          ev("action", {
+            agent: "coordinator",
+            iteration: 1,
+            action: "dispatch",
+            kind: "comparison",
+            agents: [
+              { agent: "academic", reason: "Papers and reference works." },
+              { agent: "practitioner", reason: "Production experience." },
+            ],
+          }),
+          ev("thinking", { agent: "factcheck", iteration: 1, reasoning: "Checking a claim." }),
+          ev("action", { agent: "factcheck", iteration: 1, action: "verify", claim: "X is faster", from_agent: "academic" }),
+        ]}
+        isStreaming
+      />,
+    );
+    const { user, log } = await openPanel();
+    const [dispatch, verify] = within(log).getAllByRole("listitem");
+    expect(dispatch).toHaveTextContent("Step 1 · Assigning specialists");
+    await user.click(within(dispatch).getByRole("button", { name: "Show details for step 1" }));
+    expect(dispatch).toHaveTextContent("Academic: Papers and reference works.");
+    expect(dispatch).toHaveTextContent("Practitioner: Production experience.");
+    await user.click(within(verify).getByRole("button", { name: "Show details for step 1" }));
+    expect(verify).toHaveTextContent("From: Academic agent");
+  });
+
+  it("summarizes a team run", () => {
+    render(
+      <AgentThinking
+        events={[ev("thinking", { agent: "coordinator", iteration: 1, reasoning: "x" })]}
+        isStreaming={false}
+        summary={{
+          iterations: 5,
+          confidence: 0.79,
+          insufficient: false,
+          tools_used: [],
+          stop_reason: "",
+          mode: "multi",
+          agents: ["academic", "practitioner", "factcheck"],
+        }}
+      />,
+    );
+    expect(screen.getByTestId("agent-headline")).toHaveTextContent("3 agents · 5 steps · 79% confident");
+  });
 });

@@ -445,6 +445,30 @@ describe("useResearch: Deep research (the agent)", () => {
     });
   });
 
+  it("keeps the saved answer's turn id for its agent trace", async () => {
+    const result = await deepRun([
+      sse("status", { phase: "planning", session_id: "s1" }),
+      sse("complete", {
+        session_id: "s1",
+        turn_id: "turn-9",
+        sources_used: 0,
+        citations: [],
+        agent: { iterations: 1, confidence: 0.8, insufficient: false, tools_used: [], stop_reason: "", mode: "multi", agents: ["academic"] },
+      }),
+    ]);
+    expect(result.current.turnId).toBe("turn-9");
+    expect(result.current.agentSummary?.mode).toBe("multi");
+    act(() => result.current.reset());
+    expect(result.current.turnId).toBeNull();
+  });
+
+  it("has no turn id when nothing was saved", async () => {
+    const result = await deepRun([
+      sse("complete", { session_id: "s1", sources_used: 0, citations: [] }),
+    ]);
+    expect(result.current.turnId).toBeNull();
+  });
+
   it("only marks the sources a step searches as searching", async () => {
     const result = await deepRun([
       sse("status", { phase: "planning", session_id: "s1" }),

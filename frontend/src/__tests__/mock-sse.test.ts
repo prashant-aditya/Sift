@@ -28,6 +28,19 @@ describe("mock research stream", () => {
     expect(names.indexOf("agent_thinking")).toBeLessThan(names.indexOf("token"));
   });
 
+  it("sends the specialists for a Deep comparison", async () => {
+    const pending = createMockResponse({ query: "Transformers vs RNNs for translation", depth: "deep" }).text();
+    await vi.runAllTimersAsync();
+    const text = await pending;
+    expect(text).toContain("\"action\":\"dispatch\"");
+    for (const agent of ["academic", "practitioner", "factcheck"]) {
+      expect(text).toContain(`"agent":"${agent}"`);
+    }
+    const complete = JSON.parse(text.split("event: complete\ndata: ")[1].split("\n")[0]);
+    expect(complete.turn_id).toMatch(/^mock-turn-/);
+    expect(complete.agent).toMatchObject({ mode: "multi", agents: ["academic", "practitioner", "factcheck"] });
+  });
+
   it("keeps the plain pipeline for other depths", async () => {
     const names = await eventNames({ query: "q", depth: "standard" });
     expect(names.some((n) => n.startsWith("agent_"))).toBe(false);

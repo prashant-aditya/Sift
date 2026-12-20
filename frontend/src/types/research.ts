@@ -89,6 +89,9 @@ export interface CompleteEventData {
   errors?: string[];
   /** Deep research: how the agent's run went. */
   agent?: AgentRunSummary;
+  /** The saved answer (signed-in Deep research); null when nothing was saved.
+   * Its agent trace is at /sessions/{id}/turns/{turn_id}/trace. */
+  turn_id?: string | null;
 }
 
 export interface ErrorEventData {

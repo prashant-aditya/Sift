@@ -33,7 +33,10 @@ async function findLayoutProblems(page: Page): Promise<Problem[]> {
         el.tagName.toLowerCase();
       return `${el.tagName.toLowerCase()} "${name}"`;
     };
+    // An open dialog covers the page (it has a backdrop): only it is checked.
+    const dialog = document.querySelector("[role=dialog]");
     const ignored = (el: Element) =>
+      Boolean(dialog && !dialog.contains(el)) ||
       Boolean(
         el.closest(
           "svg, canvas, [inert], [aria-hidden='true'], nextjs-portal, [data-sonner-toaster], [data-layout-ignore]",
@@ -181,6 +184,27 @@ test.describe("layout: Deep research with the agent's reasoning open", () => {
       await expect(panel.getByRole("log").getByRole("listitem")).toHaveCount(3, { timeout: 15_000 });
       await panel.getByRole("button", { name: "Show details for step 3" }).click();
       await expect(page.getByRole("button", { name: "New research" })).toBeEnabled({ timeout: 30_000 });
+      await page.waitForTimeout(400);
+      expect(await findLayoutProblems(page)).toEqual([]);
+    });
+  }
+});
+
+test.describe("layout: the agent trace open", () => {
+  test.skip(!!process.env.E2E_BASE_URL, "uses the mock agent stream");
+
+  for (const width of WIDTHS) {
+    test(`agent trace at ${width}px`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/", { waitUntil: "load" });
+      await page.getByRole("radio", { name: "Deep" }).click();
+      await page.getByLabel("Research query").fill("Transformers vs RNNs for machine translation");
+      await page.getByRole("button", { name: "Research", exact: true }).click();
+      await expect(page.getByRole("button", { name: "New research" })).toBeEnabled({ timeout: 30_000 });
+      await page.getByRole("button", { name: "View agent trace" }).click();
+      const sheet = page.getByRole("dialog", { name: "Agent trace" });
+      await sheet.getByRole("button", { name: "Show details for Fact-checker step 2" }).click();
       await page.waitForTimeout(400);
       expect(await findLayoutProblems(page)).toEqual([]);
     });
