@@ -1,9 +1,12 @@
 import type { RESEARCH_DEPTHS } from "@/lib/constants";
+import type { AgentRunSummary } from "@/types/agent";
 
 export type ResearchDepth = (typeof RESEARCH_DEPTHS)[number];
 
 export type ResearchPhase =
   | "idle"
+  /** Deep research: the agent is deciding its first step. */
+  | "planning"
   | "decomposing"
   | "decomposed"
   | "searching"
@@ -83,6 +86,9 @@ export interface CompleteEventData {
   sources_used: number;
   latency_ms: number;
   citations: Citation[];
+  errors?: string[];
+  /** Deep research: how the agent's run went. */
+  agent?: AgentRunSummary;
 }
 
 export interface ErrorEventData {

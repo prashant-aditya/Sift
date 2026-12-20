@@ -67,3 +67,30 @@ export function useResearchDefaults(): ResearchDefaults {
   const raw = useSyncExternalStore(subscribe, readRaw, () => null);
   return useMemo(() => parseResearchDefaults(raw), [raw]);
 }
+
+/*
+ * Whether Deep research shows the agent's step-by-step reasoning. Off until
+ * the person turns it on; then it stays on in this browser.
+ */
+const AGENT_REASONING_KEY = "sift:show-agent-reasoning";
+
+function readAgentReasoning(): string | null {
+  try {
+    return window.localStorage.getItem(AGENT_REASONING_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveShowAgentReasoning(show: boolean): void {
+  try {
+    window.localStorage.setItem(AGENT_REASONING_KEY, show ? "1" : "0");
+  } catch {
+    // Storage blocked: the panel still toggles, but the choice is not remembered.
+  }
+  window.dispatchEvent(new Event(EVENT));
+}
+
+export function useShowAgentReasoning(): boolean {
+  return useSyncExternalStore(subscribe, readAgentReasoning, () => null) === "1";
+}

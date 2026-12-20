@@ -164,3 +164,25 @@ test.describe("layout: no overlaps, clipping or sideways scroll", () => {
     }
   }
 });
+
+test.describe("layout: Deep research with the agent's reasoning open", () => {
+  test.skip(!!process.env.E2E_BASE_URL, "uses the mock agent stream");
+
+  for (const width of WIDTHS) {
+    test(`research workspace at ${width}px`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/", { waitUntil: "load" });
+      await page.getByRole("radio", { name: "Deep" }).click();
+      await page.getByLabel("Research query").fill("How do large language models work?");
+      await page.getByRole("button", { name: "Research", exact: true }).click();
+      const panel = page.getByRole("region", { name: "Agent reasoning" });
+      await panel.getByRole("switch", { name: "Show agent reasoning" }).click();
+      await expect(panel.getByRole("log").getByRole("listitem")).toHaveCount(3, { timeout: 15_000 });
+      await panel.getByRole("button", { name: "Show details for step 3" }).click();
+      await expect(page.getByRole("button", { name: "New research" })).toBeEnabled({ timeout: 30_000 });
+      await page.waitForTimeout(400);
+      expect(await findLayoutProblems(page)).toEqual([]);
+    });
+  }
+});

@@ -25,7 +25,7 @@ const CHAR_COUNT_THRESHOLD = 1900;
 const DEPTHS: { value: ResearchDepth; label: string; hint: string }[] = [
   { value: "quick", label: "Quick", hint: "A fast answer from fewer sources" },
   { value: "standard", label: "Standard", hint: "Balanced depth and speed" },
-  { value: "deep", label: "Deep", hint: "More searches and more passages" },
+  { value: "deep", label: "Deep", hint: "An agent plans, searches and checks its work" },
 ];
 
 interface ResearchComposerProps {

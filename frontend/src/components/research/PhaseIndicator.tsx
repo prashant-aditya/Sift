@@ -9,6 +9,7 @@ import {
   Database,
   FileSearch,
   History,
+  Route,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { ResearchPhase } from "@/types/research";
@@ -25,6 +26,7 @@ interface PhaseConfig {
 }
 
 const PHASE_CONFIGS: Record<string, PhaseConfig> = {
+  planning: { label: "The research agent is planning its first step…", icon: Route },
   decomposing: { label: "Breaking your question into focused searches…", icon: BrainCircuit },
   decomposed: { label: "Planning the searches…", icon: ListTree },
   searching: { label: "Searching sources…", icon: Search },

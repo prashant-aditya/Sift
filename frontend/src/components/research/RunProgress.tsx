@@ -17,6 +17,7 @@ import type { ResearchPhase, SourceStatus } from "@/types/research";
 type StepState = "done" | "active" | "queued" | "warn";
 
 const ORDER: ResearchPhase[] = [
+  "planning",
   "decomposing",
   "decomposed",
   "searching",

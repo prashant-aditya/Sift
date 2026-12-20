@@ -863,7 +863,7 @@ The frontend is developed independently from the backend. Where the backend isn'
 
 **Goal:** Users can watch the agent think during research via a collapsible panel.
 
-- [ ] Create `components/agent/AgentThinking.tsx`:
+- [x] Create `components/agent/AgentThinking.tsx`:
   - Collapsible panel above the streaming answer (hidden by default)
   - "Show agent reasoning" toggle button (off by default, for power users)
   - Shows agent reasoning steps in real-time as `agent_*` SSE events arrive
@@ -878,14 +878,21 @@ The frontend is developed independently from the backend. Where the backend isn'
   - Steps appear with subtle fade-in animation
   - Each step expandable to show full reasoning text
   - Uses `Collapsible`, `Badge`, `ScrollArea` from shadcn
-- [ ] Wire to `useResearch` hook: consume `agent_thinking`, `agent_action`, `agent_action_complete`, `agent_evaluation` events
+- [x] Wire to `useResearch` hook: consume `agent_thinking`, `agent_action`, `agent_action_complete`, `agent_evaluation` events
 
 **Checkpoint:**
-- [ ] Toggle shows/hides reasoning panel
-- [ ] Agent steps appear in real-time during research
-- [ ] Color coding matches agent type
-- [ ] Expandable for full reasoning text
-- [ ] Hidden by default — clean UX for casual users
+- [x] Toggle shows/hides reasoning panel
+- [x] Agent steps appear in real-time during research
+- [x] Color coding matches agent type
+- [x] Expandable for full reasoning text
+- [x] Hidden by default — clean UX for casual users
+
+**Built (M5):** `components/agent/AgentThinking.tsx`, `lib/agents.ts` (`AGENT_CONFIG`, step grouping, labels), `useResearch` (`agentEvents` stamped with `at`, `agentSummary` from `complete`), mock agent stream for `depth: "deep"`. Tests: `agents.test.ts`, `AgentThinking.test.tsx`, `mock-sse.test.ts`, `useResearch.test.ts`, `e2e/agent.spec.ts` (mock), `e2e/agent-live.spec.ts` (real backend: a Deep search and a Deep follow-up), plus the layout check at 390–1440 px.
+- Sits between the progress line and the answer, on the research page and in the session page's follow-up block. The switch is off by default and remembered in this browser (`sift:show-agent-reasoning`).
+- Lucide icons instead of emoji (the design spec allows no emoji): Coordinator `Brain`, Academic `BookOpen`, Practitioner `MessageSquare`, Fact-checker `CircleCheck`; badge colours are slate / blue / amber / green.
+- One row per step (thinking, action, result and confidence together) rather than one row per event, so a 3-step run reads as 3 rows. Each row shows the reasoning (two lines until expanded), the result, and "Confidence N% · keep researching / ready to answer"; "Full reasoning" opens the claim, topic, queries, sources and remaining gaps.
+- The step list is a `role="log"` that follows new steps unless the reader has scrolled up, and never scrolls the page. Fade-in only when reduced motion is off.
+- Follow-ups use the depth from Settings → Research defaults, so a Deep default makes follow-ups Deep too.
 
 ---
 

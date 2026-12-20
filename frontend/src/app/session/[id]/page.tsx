@@ -20,6 +20,8 @@ import { RunProgress } from "@/components/research/RunProgress";
 import { ResearchStream } from "@/components/research/ResearchStream";
 import { EvidencePanel } from "@/components/research/EvidencePanel";
 import { FollowUpInput } from "@/components/research/FollowUpInput";
+import { AgentThinking } from "@/components/agent/AgentThinking";
+import { useResearchDefaults } from "@/lib/preferences";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ExportMenu } from "@/components/shared/ExportMenu";
 import { ShareDialog, type Collaborator } from "@/components/shared/ShareDialog";
@@ -182,6 +184,8 @@ export default function SessionDetailPage({
   const signedIn = isAuthenticated || mock;
   const canFollowUp = signedIn && (role === "owner" || role === "editor");
   const research = useResearch();
+  // Follow-ups run at the depth set in Settings → Research defaults.
+  const { depth: followUpDepth } = useResearchDefaults();
   const bottomRef = useRef<HTMLDivElement>(null);
   const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
   // Which answer the evidence panel shows (default: the latest), and the
@@ -206,9 +210,9 @@ export default function SessionDetailPage({
 
   const handleFollowUp = useCallback(
     (query: string) => {
-      research.startFollowUp(id, query);
+      research.startFollowUp(id, query, followUpDepth);
     },
-    [id, research],
+    [id, research, followUpDepth],
   );
 
   const openSources = useCallback((turnId: string, citationId: number | null) => {
@@ -316,6 +320,12 @@ export default function SessionDetailPage({
                 isStreaming={research.isStreaming}
                 hasAnswer={Boolean(research.tokens)}
               />
+              <AgentThinking
+                events={research.agentEvents}
+                isStreaming={research.isStreaming}
+                answering={["retrieving", "synthesizing", "complete"].includes(research.phase)}
+                summary={research.agentSummary}
+              />
               {research.tokens && (
                 <article aria-label="Follow-up answer" className="rounded-[16px] border border-border bg-surface-2 px-6 py-[22px]">
                   <ResearchStream
@@ -335,6 +345,7 @@ export default function SessionDetailPage({
                 sessionId={followUpSessionId}
                 isStreaming={research.isStreaming}
                 onSubmit={handleFollowUp}
+                depth={followUpDepth}
               />
             </div>
           ) : (

@@ -5,17 +5,21 @@ import { Send, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import type { ResearchDepth } from "@/types/research";
 
 interface FollowUpInputProps {
   sessionId: string;
   isStreaming: boolean;
   onSubmit: (query: string) => void;
+  /** The depth follow-ups run at; named in the field unless standard. */
+  depth?: ResearchDepth;
 }
 
 export function FollowUpInput({
   sessionId,
   isStreaming,
   onSubmit,
+  depth,
 }: FollowUpInputProps) {
   const [query, setQuery] = useState("");
 
@@ -55,7 +59,11 @@ export function FollowUpInput({
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={handleKeyDown}
-        placeholder="Ask a follow-up question…"
+        placeholder={
+          depth && depth !== "standard"
+            ? `Ask a follow-up question · ${depth === "deep" ? "Deep" : "Quick"} research`
+            : "Ask a follow-up question…"
+        }
         disabled={isDisabled}
         className="h-10 border-0 bg-transparent text-[15px] shadow-none focus-visible:ring-0 dark:bg-transparent"
       />

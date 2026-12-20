@@ -153,6 +153,152 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const MOCK_SUB_QUERIES = [
+  "transformer architecture attention",
+  "large language model training data",
+  "LLM scaling laws parameters",
+];
+
+/** Deep research in mock mode: what the ReAct agent streams. */
+async function* generateMockAgentEvents(): AsyncGenerator<string> {
+  const agent = "coordinator";
+  yield formatSSE("status", { phase: "planning", session_id: "mock-session" });
+  await sleep(500);
+
+  yield formatSSE("agent_thinking", {
+    agent,
+    iteration: 1,
+    reasoning:
+      "The question covers how LLMs are built, trained and scaled. Splitting it into focused sub-questions first, so each part gets its own searches.",
+  });
+  await sleep(300);
+  yield formatSSE("agent_action", { agent, iteration: 1, action: "decompose" });
+  await sleep(500);
+  yield formatSSE("status", { phase: "decomposed", sub_queries: MOCK_SUB_QUERIES });
+  yield formatSSE("agent_action_complete", {
+    agent,
+    iteration: 1,
+    action: "decompose",
+    results_count: 3,
+    duration_ms: 640,
+    summary: `Split into 3 sub-questions: ${MOCK_SUB_QUERIES.join("; ")}`,
+  });
+  yield formatSSE("agent_evaluation", {
+    agent,
+    iteration: 1,
+    confidence: 0,
+    gaps: ["No evidence yet about transformer", "No evidence yet about training"],
+    decision: "continue",
+  });
+  await sleep(400);
+
+  yield formatSSE("agent_thinking", {
+    agent,
+    iteration: 2,
+    reasoning:
+      "Nothing gathered yet. Searching every sub-question across all sources to get a broad base of evidence.",
+  });
+  const sources = [
+    { source: "duckduckgo", results_count: 8, latency_ms: 320 },
+    { source: "reddit", results_count: 5, latency_ms: 450 },
+    { source: "hackernews", results_count: 3, latency_ms: 280 },
+    { source: "arxiv", results_count: 4, latency_ms: 620 },
+    { source: "wikipedia", results_count: 2, latency_ms: 180 },
+  ];
+  yield formatSSE("agent_action", {
+    agent,
+    iteration: 2,
+    action: "search",
+    queries: MOCK_SUB_QUERIES,
+    sources: sources.map((s) => s.source),
+  });
+  yield formatSSE("status", { phase: "searching", sources_active: 5, sub_queries_count: 3 });
+  for (const src of sources) {
+    await sleep(150 + Math.random() * 250);
+    yield formatSSE("source_complete", src);
+  }
+  yield formatSSE("agent_action_complete", {
+    agent,
+    iteration: 2,
+    action: "search",
+    results_count: 22,
+    duration_ms: 1840,
+    summary: "Searched: 22 new results (31 passages) from arxiv, duckduckgo, hackernews, reddit, wikipedia",
+  });
+  yield formatSSE("agent_evaluation", {
+    agent,
+    iteration: 2,
+    confidence: 0.58,
+    gaps: ["Whether scaling laws still hold for the largest models"],
+    decision: "continue",
+  });
+  await sleep(400);
+
+  const claim = "Model quality improves predictably as parameters and training data grow";
+  yield formatSSE("agent_thinking", {
+    agent,
+    iteration: 3,
+    reasoning:
+      "The answer leans on the scaling-law claim, and the forum posts disagree about it. Checking it against papers and Wikipedia before answering.",
+  });
+  yield formatSSE("agent_action", {
+    agent,
+    iteration: 3,
+    action: "verify",
+    claim,
+    sources: ["arxiv", "wikipedia"],
+  });
+  await sleep(700);
+  yield formatSSE("agent_action_complete", {
+    agent,
+    iteration: 3,
+    action: "verify",
+    results_count: 4,
+    duration_ms: 910,
+    summary: `Claim supported: "${claim}"`,
+  });
+  yield formatSSE("agent_evaluation", {
+    agent,
+    iteration: 3,
+    confidence: 0.81,
+    gaps: [],
+    decision: "synthesize",
+  });
+  await sleep(300);
+
+  yield formatSSE("status", { phase: "retrieving" });
+  await sleep(300);
+  yield formatSSE("status", { phase: "synthesizing" });
+  await sleep(200);
+  yield* mockAnswerTokens();
+
+  await sleep(200);
+  yield formatSSE("complete", {
+    session_id: `mock-${Date.now()}`,
+    sources_used: 22,
+    latency_ms: 6100,
+    citations: MOCK_CITATIONS,
+    agent: {
+      iterations: 3,
+      confidence: 0.81,
+      insufficient: false,
+      tools_used: ["decompose", "search", "verify"],
+      stop_reason: "confident enough",
+    },
+  });
+}
+
+async function* mockAnswerTokens(): AsyncGenerator<string> {
+  for (const token of MOCK_ANSWER_TOKENS) {
+    await sleep(20 + Math.random() * 40);
+    const citationMatch = token.match(/\[(\d+)\]/);
+    yield formatSSE("token", {
+      content: token,
+      ...(citationMatch ? { citations: [parseInt(citationMatch[1])] } : {}),
+    });
+  }
+}
+
 async function* generateMockEvents(): AsyncGenerator<string> {
   yield formatSSE("status", {
     phase: "decomposing",
@@ -212,13 +358,19 @@ async function* generateMockEvents(): AsyncGenerator<string> {
   });
 }
 
-export function createMockResponse(): Response {
+/** A mock SSE response; Deep research (`body.depth === "deep"`) streams
+ * the agent's steps. */
+export function createMockResponse(body?: unknown): Response {
   const encoder = new TextEncoder();
+  const deep =
+    typeof body === "object" &&
+    body !== null &&
+    (body as { depth?: unknown }).depth === "deep";
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
-        for await (const chunk of generateMockEvents()) {
+        for await (const chunk of deep ? generateMockAgentEvents() : generateMockEvents()) {
           controller.enqueue(encoder.encode(chunk));
         }
         controller.close();

@@ -29,6 +29,8 @@ import {
 import { ResearchStream } from "./ResearchStream";
 import { RunProgress } from "./RunProgress";
 import { EvidencePanel } from "./EvidencePanel";
+import { AgentThinking } from "@/components/agent/AgentThinking";
+import type { AgentEvent, AgentRunSummary } from "@/types/agent";
 import type {
   Citation,
   ResearchDepth,
@@ -45,6 +47,9 @@ interface ResearchViewProps {
   error: string | null;
   onRetry?: () => void;
   subQueries?: string[];
+  /** Deep research: the agent's live steps and, once done, its summary. */
+  agentEvents?: AgentEvent[];
+  agentSummary?: AgentRunSummary | null;
   /** The question being researched, shown as the page title. */
   query?: string;
   depth?: ResearchDepth;
@@ -165,6 +170,8 @@ export function ResearchView({
   citations,
   sourceStatuses,
   subQueries = [],
+  agentEvents = [],
+  agentSummary = null,
   isStreaming,
   error,
   onRetry,
@@ -264,6 +271,12 @@ export function ResearchView({
             subQueries={subQueries}
             isStreaming={isStreaming}
             hasAnswer={Boolean(tokens)}
+          />
+          <AgentThinking
+            events={agentEvents}
+            isStreaming={isStreaming}
+            answering={phase === "retrieving" || phase === "synthesizing" || isComplete}
+            summary={agentSummary}
           />
           {body}
           {children}

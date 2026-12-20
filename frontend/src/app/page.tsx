@@ -142,6 +142,8 @@ export default function HomePage() {
     isStreaming,
     error,
     subQueries,
+    agentEvents,
+    agentSummary,
     startResearch,
     startFollowUp,
     reset,
@@ -210,9 +212,9 @@ export default function HomePage() {
 
       savedTurnRef.current = false;
       setCurrentQuery(query);
-      startFollowUp(sessionId, query);
+      startFollowUp(sessionId, query, currentDepth);
     },
-    [sessionId, currentQuery, tokens, citations, startFollowUp],
+    [sessionId, currentQuery, currentDepth, tokens, citations, startFollowUp],
   );
 
   const handleRetry = useCallback(() => {
@@ -242,6 +244,8 @@ export default function HomePage() {
         citations={citations}
         sourceStatuses={sourceStatuses}
         subQueries={subQueries}
+        agentEvents={agentEvents}
+        agentSummary={agentSummary}
         isStreaming={isStreaming}
         error={error}
         onRetry={handleRetry}
@@ -273,6 +277,7 @@ export default function HomePage() {
                 sessionId={sessionId}
                 isStreaming={isStreaming}
                 onSubmit={handleFollowUp}
+                depth={currentDepth}
               />
             )}
           </div>
