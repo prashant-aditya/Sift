@@ -59,7 +59,26 @@ describe("useSession", () => {
     const { result } = renderHook(() => useSession());
     await waitFor(() => expect(result.current.sessions).toHaveLength(1));
     expect(result.current.sessions[0].title).toBe("Raft vs Paxos");
-    expect(apiFetch).toHaveBeenCalledWith("/api/v1/sessions?include_shared=true");
+    expect(apiFetch).toHaveBeenCalledWith(
+      "/api/v1/sessions?include_shared=true&per_page=100&page=1",
+    );
+    // A short first page means there is nothing more to load.
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads every page, not just the newest 20 sessions", async () => {
+    auth.isAuthenticated = true;
+    const full = Array.from({ length: 100 }, (_, i) => row(`p1-${i}`, `Session ${i}`));
+    apiFetch
+      .mockResolvedValueOnce({ data: full, meta: {} })
+      .mockResolvedValueOnce({ data: [row("p2-0", "Oldest session")], meta: {} });
+
+    const { result } = renderHook(() => useSession());
+    await waitFor(() => expect(result.current.sessions).toHaveLength(101));
+    expect(result.current.sessions.at(-1)?.title).toBe("Oldest session");
+    expect(apiFetch).toHaveBeenLastCalledWith(
+      "/api/v1/sessions?include_shared=true&per_page=100&page=2",
+    );
   });
 
   it("reports a load failure instead of showing sample data", async () => {

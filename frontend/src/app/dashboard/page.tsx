@@ -2,46 +2,60 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { BarChart3 } from "lucide-react";
+import { BarChart3, ChartColumn, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/shared/EmptyState";
-import { isEmptyAnalytics } from "@/lib/analytics";
+import { isEmptyAnalytics, type AnalyticsResponse } from "@/lib/analytics";
 import { ROUTES } from "@/lib/constants";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SourcePerformance } from "@/components/dashboard/SourcePerformance";
 import { CacheStats } from "@/components/dashboard/CacheStats";
-import { TopEntities } from "@/components/dashboard/TopEntities";
 import { KnowledgeStats } from "@/components/dashboard/KnowledgeStats";
+import { RecentSessions } from "@/components/dashboard/RecentSessions";
+import { DashboardCard, StatTile } from "@/components/dashboard/StatTile";
+import { activityPeak, percentChange } from "@/components/dashboard/format";
 import { useAnalytics } from "@/hooks/useAnalytics";
 
+// Recharts loads only on this page, and only in the browser.
 const ActivityChart = dynamic(
-  () =>
-    import("@/components/dashboard/ActivityChart").then((m) => m.ActivityChart),
-  { ssr: false, loading: () => <div className="h-64 w-full animate-pulse rounded-md bg-muted" /> },
+  () => import("@/components/dashboard/ActivityChart").then((m) => m.ActivityChart),
+  { ssr: false, loading: () => <Skeleton className="h-56 w-full" /> },
 );
+const TopEntities = dynamic(
+  () => import("@/components/dashboard/TopEntities").then((m) => m.TopEntities),
+  { ssr: false, loading: () => <Skeleton className="h-64 w-full" /> },
+);
+
+const linkClass = "rounded-sm text-orchid underline-offset-4 hover:underline";
 
 function DashboardHeading() {
   return (
-    <div className="mb-4">
-      <h1 className="text-xl font-semibold tracking-tight">Dashboard</h1>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Your research activity, sources and knowledge graph.
+    <div className="mb-1.5">
+      <h1 className="font-serif text-[36px] leading-[1.1] font-normal tracking-[-0.01em]">Dashboard</h1>
+      <p className="mt-1.5 text-sm text-muted-foreground">
+        Your research at a glance. Every number is measured from your own sessions.
       </p>
     </div>
   );
 }
 
-function SkeletonCard({ title, heightClass }: { title: string; heightClass: string }) {
+function Shell({ children, busy }: { children: React.ReactNode; busy?: boolean }) {
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{title}</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className={["w-full animate-pulse rounded-md bg-muted", heightClass].join(" ")} />
-      </CardContent>
-    </Card>
+    <div
+      className="mx-auto flex w-full max-w-[1200px] flex-col gap-4 px-5 pt-7 pb-8 md:px-8 lg:px-10"
+      aria-busy={busy || undefined}
+    >
+      <DashboardHeading />
+      {children}
+    </div>
   );
+}
+
+/** Researches in the last four weeks compared with the four before. */
+function recentResearches(weeks: AnalyticsResponse["research_by_week"]) {
+  const last = weeks.slice(-4).reduce((s, w) => s + w.queries, 0);
+  const prev = weeks.slice(-8, -4).reduce((s, w) => s + w.queries, 0);
+  return { last, change: weeks.length >= 8 ? percentChange(prev, last) : null };
 }
 
 export default function DashboardPage() {
@@ -49,54 +63,43 @@ export default function DashboardPage() {
 
   if (status === "loading" || status === "idle") {
     return (
-      <main className="mx-auto w-full max-w-6xl px-4 py-6" aria-busy="true">
-        <DashboardHeading />
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <SkeletonCard title="Research activity" heightClass="h-64" />
-          <SkeletonCard title="Source performance" heightClass="h-64" />
-          <SkeletonCard title="Cache stats" heightClass="h-64" />
-          <SkeletonCard title="Top entities" heightClass="h-64" />
-          <SkeletonCard title="Knowledge stats" heightClass="h-64" />
+      <Shell busy>
+        <div className="grid grid-cols-2 gap-3 sm:gap-3.5 xl:grid-cols-4">
+          {Array.from({ length: 4 }, (_, i) => (
+            <Skeleton key={i} className="h-[118px] rounded-card" />
+          ))}
         </div>
-      </main>
+        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
+          <Skeleton className="h-[300px] rounded-card lg:col-span-7" />
+          <Skeleton className="h-[300px] rounded-card lg:col-span-5" />
+        </div>
+      </Shell>
     );
   }
 
   if (status === "error") {
     return (
-      <main className="mx-auto w-full max-w-6xl px-4 py-6">
-        <DashboardHeading />
-        <Card>
-          <CardHeader>
-            <CardTitle>Couldn&apos;t load analytics</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-2">
-              <p className="text-sm text-muted-foreground">
-                {error ?? "Failed to load analytics."}
-              </p>
-              <button
-                type="button"
-                className="text-sm font-medium text-primary underline-offset-4 hover:underline"
-                onClick={() => void reload()}
-              >
-                Retry
-              </button>
-            </div>
-          </CardContent>
-        </Card>
-      </main>
+      <Shell>
+        <EmptyState
+          icon={BarChart3}
+          title="Couldn't load analytics"
+          description={error ?? "Failed to load analytics."}
+          action={
+            <Button variant="outline" onClick={() => void reload()}>
+              <RotateCcw aria-hidden="true" />
+              Retry
+            </Button>
+          }
+        />
+      </Shell>
     );
   }
 
-  if (status !== "success" || !data) {
-    return null;
-  }
+  if (status !== "success" || !data) return null;
 
   if (isEmptyAnalytics(data)) {
     return (
-      <main className="mx-auto w-full max-w-6xl px-4 py-6">
-        <DashboardHeading />
+      <Shell>
         <EmptyState
           icon={BarChart3}
           title="No research yet"
@@ -107,64 +110,70 @@ export default function DashboardPage() {
             </Button>
           }
         />
-      </main>
+      </Shell>
     );
   }
 
+  const researches = recentResearches(data.research_by_week);
+  const peak = activityPeak(data.research_by_week);
+
   return (
-    <main className="mx-auto w-full max-w-6xl px-4 py-6">
-      <DashboardHeading />
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>Research activity</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <ActivityChart data={data.research_by_week} />
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Source performance</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <SourcePerformance data={data.source_performance} />
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Cache stats</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <CacheStats data={data.cache_stats} />
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Top entities</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <TopEntities data={data.top_entities} />
-          </CardContent>
-        </Card>
-
-        <Card className="md:col-span-2">
-          <CardHeader>
-            <CardTitle>Knowledge stats</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <KnowledgeStats
-              totalSessions={data.total_sessions}
-              graph={data.knowledge_graph_stats}
-              byWeek={data.knowledge_by_week}
-            />
-          </CardContent>
-        </Card>
+    <Shell>
+      <div className="grid grid-cols-2 gap-3 sm:gap-3.5 xl:grid-cols-4">
+        <StatTile
+          label="Researches"
+          value={(data.total_queries ?? 0).toLocaleString()}
+          icon={ChartColumn}
+          delta={researches.change}
+          sub={`${researches.last} in the last 4 weeks`}
+        />
+        <KnowledgeStats
+          totalSessions={data.total_sessions}
+          graph={data.knowledge_graph_stats}
+          byWeek={data.knowledge_by_week}
+        />
+        <CacheStats data={data.cache_stats} />
       </div>
-    </main>
+
+      <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
+        <DashboardCard
+          title="Research activity"
+          meta="Researches per week"
+          action={peak && <span className="text-muted-foreground">{peak}</span>}
+          className="lg:col-span-6 xl:col-span-7"
+        >
+          <ActivityChart data={data.research_by_week} />
+        </DashboardCard>
+        <DashboardCard title="Source health" meta="Success · average time" className="lg:col-span-6 xl:col-span-5">
+          <SourcePerformance data={data.source_performance} />
+        </DashboardCard>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
+        <DashboardCard
+          title="Recent sessions"
+          action={
+            <Link href={ROUTES.library} className={linkClass}>
+              Open library
+            </Link>
+          }
+          className="lg:col-span-7"
+        >
+          <RecentSessions />
+        </DashboardCard>
+        <DashboardCard
+          title="Top entities"
+          meta="By mentions"
+          action={
+            <Link href={ROUTES.knowledge} className={linkClass}>
+              Open graph
+            </Link>
+          }
+          className="lg:col-span-5"
+        >
+          <TopEntities data={data.top_entities} />
+        </DashboardCard>
+      </div>
+    </Shell>
   );
 }
-

@@ -167,6 +167,8 @@
   }
   html {
     @apply font-sans scroll-smooth;
+    /* Playfair Display defaults to old-style figures; numbers read better lining. */
+    font-variant-numeric: lining-nums;
   }
 }
 

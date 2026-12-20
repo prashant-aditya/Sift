@@ -2,9 +2,10 @@
 // @ts-nocheck
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Filter, Network, RefreshCw, SearchX } from "lucide-react";
+import { AlertTriangle, Filter, List, Network, RefreshCw, SearchX } from "lucide-react";
 import { GRAPH_DRAWN_MARK, useKnowledge } from "@/hooks/useKnowledge";
 import { ENTITY_TYPE_COLORS } from "@/lib/constants";
+import { formatRelativeTime } from "@/lib/utils";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/hooks/useSession";
@@ -260,6 +261,8 @@ function KnowledgeGraphSvgRenderer({
         .attr("class", "fill-muted-foreground")
         .attr("pointer-events", "none")
         .attr("text-anchor", "middle")
+        // Relationship names show only around the hovered entity, as on the design board.
+        .attr("opacity", 0)
         .text((d: SimLink) => d.type);
 
       // Nodes
@@ -305,7 +308,7 @@ function KnowledgeGraphSvgRenderer({
         if (!hoverId) {
           nodeLayer.attr("opacity", 1);
           link.attr("opacity", (d: SimLink) => edgeOpacity(d.confidence));
-          linkLabel.attr("opacity", 0.9);
+          linkLabel.attr("opacity", 0);
           nodeLabel.attr("opacity", 1);
           return;
         }
@@ -323,7 +326,7 @@ function KnowledgeGraphSvgRenderer({
         linkLabel.attr("opacity", (d: SimLink) => {
           const s = (d.source as SimNode).id;
           const t = (d.target as SimNode).id;
-          return s === hoverId || t === hoverId ? 1 : 0.08;
+          return s === hoverId || t === hoverId ? 1 : 0;
         });
       }
 
@@ -436,8 +439,7 @@ function KnowledgeGraphSvgRenderer({
       data-testid="knowledge-graph"
       data-renderer="svg"
       className={cn(
-        "relative h-[70vh] min-h-[420px] w-full overflow-hidden rounded-xl border",
-        "bg-gradient-to-b from-background to-muted/20",
+        "relative h-[70vh] min-h-[420px] w-full overflow-hidden",
       )}
     >
       <svg ref={svgRef} className="h-full w-full" role="group" />
@@ -757,8 +759,7 @@ function KnowledgeGraphCanvasRenderer({
       data-testid="knowledge-graph"
       data-renderer="canvas"
       className={cn(
-        "relative h-[70vh] min-h-[420px] w-full overflow-hidden rounded-xl border text-foreground",
-        "bg-gradient-to-b from-background to-muted/20",
+        "relative h-[70vh] min-h-[420px] w-full overflow-hidden text-foreground",
       )}
     >
       <canvas
@@ -790,6 +791,8 @@ function loadErrorMessage(error: unknown): { title: string; description: string 
 
 export function KnowledgeGraph({ sessionId }: KnowledgeGraphProps) {
   const [view, setView] = useState<GraphView>(sessionId ? "session" : "full");
+  // Graph picture or an accessible, keyboard-friendly table of the same entities.
+  const [layout, setLayout] = useState<"graph" | "list">("graph");
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
   const [selectedEntity, setSelectedEntity] = useState<Entity | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
@@ -944,8 +947,8 @@ export function KnowledgeGraph({ sessionId }: KnowledgeGraphProps) {
         </p>
       )}
 
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[320px_1fr] lg:items-start">
-        <div className="hidden space-y-3 lg:block">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[280px_minmax(0,1fr)] lg:items-start">
+        <div className="hidden lg:block">
           <GraphControls
             sessions={sessions}
             types={typeCounts}
@@ -958,7 +961,7 @@ export function KnowledgeGraph({ sessionId }: KnowledgeGraphProps) {
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div
-              className="inline-flex w-full flex-wrap gap-2 rounded-lg border bg-card p-1 sm:w-auto"
+              className="inline-flex flex-wrap gap-1 rounded-full border border-border bg-card p-1"
               role="group"
               aria-label="Graph view"
             >
@@ -997,6 +1000,28 @@ export function KnowledgeGraph({ sessionId }: KnowledgeGraphProps) {
             </div>
 
             <div className="flex items-center gap-2">
+              <div role="group" aria-label="Show as" className="inline-flex gap-1 rounded-full border border-border bg-card p-1">
+                <Button
+                  variant={layout === "graph" ? "secondary" : "ghost"}
+                  size="sm"
+                  aria-pressed={layout === "graph"}
+                  onClick={() => setLayout("graph")}
+                  className="rounded-full"
+                >
+                  <Network className="size-3.5" aria-hidden="true" />
+                  Graph
+                </Button>
+                <Button
+                  variant={layout === "list" ? "secondary" : "ghost"}
+                  size="sm"
+                  aria-pressed={layout === "list"}
+                  onClick={() => setLayout("list")}
+                  className="rounded-full"
+                >
+                  <List className="size-3.5" aria-hidden="true" />
+                  List
+                </Button>
+              </div>
               <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
                 <SheetTrigger
                   className="lg:hidden"
@@ -1023,9 +1048,11 @@ export function KnowledgeGraph({ sessionId }: KnowledgeGraphProps) {
             </div>
           </div>
 
-          <div className="text-xs text-muted-foreground">
-            Tip: scroll to zoom • drag background to pan • drag nodes to reposition
-          </div>
+          {layout === "graph" && (
+            <p className="text-xs text-muted-foreground">
+              Scroll to zoom · drag the background to pan · drag a node to move it · or use the List view
+            </p>
+          )}
 
           {shownGraph.nodes.length === 0 ? (
             <EmptyState
@@ -1060,23 +1087,29 @@ export function KnowledgeGraph({ sessionId }: KnowledgeGraphProps) {
               }
               className="min-h-[420px]"
             />
+          ) : layout === "list" ? (
+            <EntityTable nodes={shownGraph.nodes} onOpen={handleNodeClick} />
           ) : shownGraph.nodes.length > 100 ? (
-            <KnowledgeGraphCanvasRenderer
+            <div className="overflow-hidden rounded-[20px] border border-border bg-[radial-gradient(80%_60%_at_50%_40%,var(--surface-2)_0%,var(--deep)_75%)]">
+              <KnowledgeGraphCanvasRenderer
               graph={shownGraph}
               onNodeClick={handleNodeClick}
               onNodeHover={handleNodeHover}
               hoveredId={hoveredId}
             />
+            </div>
           ) : (
-            <KnowledgeGraphSvgRenderer
+            <div className="overflow-hidden rounded-[20px] border border-border bg-[radial-gradient(80%_60%_at_50%_40%,var(--surface-2)_0%,var(--deep)_75%)]">
+              <KnowledgeGraphSvgRenderer
               graph={shownGraph}
               onNodeClick={handleNodeClick}
               onNodeHover={handleNodeHover}
               hoveredId={hoveredId}
             />
+            </div>
           )}
 
-          <GraphLegend types={shownGraph.nodes.map((n) => n.type)} />
+          {layout === "graph" && <GraphLegend types={shownGraph.nodes.map((n) => n.type)} />}
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
             <span data-testid="graph-counts">
@@ -1097,6 +1130,56 @@ export function KnowledgeGraph({ sessionId }: KnowledgeGraphProps) {
         graph={graphData}
         onSelectRelatedEntity={handleSelectRelatedEntity}
       />
+    </div>
+  );
+}
+
+/** The graph's entities as a sortable-by-mentions table (keyboard and screen-reader friendly). */
+function EntityTable({ nodes, onOpen }: { nodes: Entity[]; onOpen: (entity: Entity) => void }) {
+  const rows = [...nodes].sort((a, b) => b.mention_count - a.mention_count);
+  return (
+    <div className="overflow-x-auto rounded-[16px] border border-border bg-card">
+      <table className="w-full min-w-[520px] border-separate border-spacing-0 text-left text-[13px]">
+        <caption className="sr-only">Entities in your knowledge graph, most mentioned first</caption>
+        <thead>
+          <tr className="text-xs text-muted-foreground">
+            <th scope="col" className="w-[44%] border-b border-border px-4 py-3 font-medium">Entity</th>
+            <th scope="col" className="border-b border-border px-4 py-3 font-medium">Type</th>
+            <th scope="col" className="border-b border-border px-4 py-3 font-medium">Mentions</th>
+            <th scope="col" className="border-b border-border px-4 py-3 font-medium">Last seen</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((n, i) => {
+            const cell = cn("px-4 py-2.5", i < rows.length - 1 && "border-b border-border");
+            const meta = ENTITY_TYPE_COLORS[n.type];
+            return (
+              <tr key={n.id} className="hover:bg-raised/40">
+                <td className={cell}>
+                  <button
+                    type="button"
+                    onClick={() => onOpen(n)}
+                    className="text-left font-medium text-foreground hover:text-orchid"
+                    aria-label={`Entity ${n.name}, ${n.type}`}
+                  >
+                    {n.name}
+                  </button>
+                </td>
+                <td className={cell}>
+                  <span className="inline-flex items-center gap-1.5 capitalize text-muted-foreground">
+                    <span aria-hidden="true" className={cn("size-2 rounded-full", meta?.bgClass ?? "bg-muted-foreground")} />
+                    {n.type}
+                  </span>
+                </td>
+                <td className={cn(cell, "font-mono text-[12px]")}>{n.mention_count}</td>
+                <td className={cn(cell, "font-mono text-[11px] text-muted-foreground")}>
+                  {n.last_seen ? formatRelativeTime(n.last_seen) : "—"}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }

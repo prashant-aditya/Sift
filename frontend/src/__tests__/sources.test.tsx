@@ -227,4 +227,22 @@ describe("ResearchComposer source chips", () => {
     await userEvent.type(box, "c{Enter}");
     expect(onSubmit).toHaveBeenCalledWith("abc", ["duckduckgo", "stackoverflow"], "deep");
   });
+
+  it("starts from the research defaults saved in Settings", async () => {
+    window.localStorage.setItem(
+      "sift:research-defaults",
+      JSON.stringify({ depth: "deep", deselected: ["stackoverflow"] }),
+    );
+    try {
+      const onSubmit = vi.fn();
+      render(<ResearchComposer isStreaming={false} onSubmit={onSubmit} />);
+      const so = await screen.findByRole("switch", { name: "Toggle Stack Overflow source" });
+      expect(so).toHaveAttribute("aria-checked", "false");
+      expect(screen.getByRole("radio", { name: "Deep" })).toHaveAttribute("aria-checked", "true");
+      await userEvent.type(screen.getByLabelText("Research query"), "What is MVCC?{Enter}");
+      expect(onSubmit).toHaveBeenCalledWith("What is MVCC?", ["duckduckgo"], "deep");
+    } finally {
+      window.localStorage.removeItem("sift:research-defaults");
+    }
+  });
 });

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback } from "react";
+import { usePathname } from "next/navigation";
 import { PanelLeftClose, PanelLeft } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -23,9 +24,13 @@ export function AppShell({ children }: AppShellProps) {
   const { sessions, isLoading, archiveSession } = useSession();
   const { isAuthenticated, isLoading: authLoading } = useAuth();
 
+  const pathname = usePathname();
+  // Sign in and sign up have their own full-page layout.
+  const bare = pathname?.startsWith("/auth/") ?? false;
+
   const toggleCollapsed = useCallback(() => setCollapsed((c) => !c), []);
 
-  const showSidebar = isAuthenticated && !authLoading;
+  const showSidebar = isAuthenticated && !authLoading && !bare;
 
   const sidebarToggle = showSidebar && collapsed ? (
     <Button
@@ -83,11 +88,13 @@ export function AppShell({ children }: AppShellProps) {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <Header
-          signedIn={showSidebar}
-          sidebarToggleSlot={sidebarToggle}
-          mobileNavSlot={mobileNav}
-        />
+        {!bare && (
+          <Header
+            signedIn={showSidebar}
+            sidebarToggleSlot={sidebarToggle}
+            mobileNavSlot={mobileNav}
+          />
+        )}
         <main className="flex-1 overflow-y-auto">{children}</main>
       </div>
     </div>

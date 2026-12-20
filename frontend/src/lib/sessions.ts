@@ -57,6 +57,37 @@ export function toSessions(res: ApiSessionList): Session[] {
   return Array.isArray(res?.data) ? res.data.map(toSession) : [];
 }
 
+/** Largest page the backend serves (`per_page` ≤ 100). */
+export const SESSIONS_PAGE_SIZE = 100;
+/** Stop after this many pages, so a huge history can't stall the app. */
+export const SESSIONS_MAX_PAGES = 10;
+
+/**
+ * Every session the user can open (own and shared), newest first. The backend
+ * pages the list, and its default page is only 20, so the sidebar, Library and
+ * graph filter would otherwise lose older sessions.
+ */
+export async function fetchAllSessions(
+  get: (path: string) => Promise<ApiSessionList>,
+): Promise<Session[]> {
+  const all: Session[] = [];
+  const seen = new Set<string>();
+  for (let page = 1; page <= SESSIONS_MAX_PAGES; page++) {
+    const res = await get(
+      `/api/v1/sessions?include_shared=true&per_page=${SESSIONS_PAGE_SIZE}&page=${page}`,
+    );
+    const batch = toSessions(res);
+    for (const s of batch) {
+      if (!seen.has(s.id)) {
+        seen.add(s.id);
+        all.push(s);
+      }
+    }
+    if (batch.length < SESSIONS_PAGE_SIZE) break;
+  }
+  return all;
+}
+
 export function toSessionDetail(res: ApiSessionDetail): SessionDetail {
   const turns: Turn[] = (res.turns ?? []).map((t) => ({
     id: t.id,

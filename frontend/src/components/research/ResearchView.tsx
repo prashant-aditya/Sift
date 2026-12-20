@@ -280,6 +280,7 @@ export function ResearchView({
             sourceStatuses={sourceStatuses}
             selectedId={selectedId}
             onSelect={setSelectedId}
+            answer={tokens}
           />
         </aside>
       )}
@@ -298,6 +299,7 @@ export function ResearchView({
             sourceStatuses={sourceStatuses}
             selectedId={selectedId}
             onSelect={setSelectedId}
+            answer={tokens}
           />
         </SheetContent>
       </Sheet>

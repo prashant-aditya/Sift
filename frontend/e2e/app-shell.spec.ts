@@ -3,7 +3,8 @@ import { addSessionCookie, signApiRequests } from "./helpers";
 
 /**
  * Phase 2 exit: the app shell. Signed out there is only the header; signed in
- * there is also a 280 px session sidebar that collapses and expands.
+ * there is also a 240 px session rail that collapses and expands (the design
+ * spec sets the rail at 220–260 px).
  * The signed-in half needs a real sign-in (E2E_BASE_URL + E2E_API_TOKEN).
  */
 
@@ -33,7 +34,7 @@ test.describe("signed in", () => {
 
   // On "/" too: the landing page used to draw its own nav over the sidebar.
   for (const path of ["/", "/dashboard"]) {
-    test(`shows a 280 px sidebar that collapses and expands on ${path}`, async ({ page }) => {
+    test(`shows a 240 px sidebar that collapses and expands on ${path}`, async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.goto(path);
 
@@ -41,7 +42,7 @@ test.describe("signed in", () => {
       // By element: once collapsed it is inert, so it leaves the accessibility tree.
       const sidebar = page.locator('aside[aria-label="Session sidebar"]');
       const width = async () => (await sidebar.boundingBox())?.width ?? 0;
-      await expect.poll(width).toBe(280);
+      await expect.poll(width).toBe(240);
       await expect(sidebar.getByRole("link").first()).toBeVisible();
 
       await page.getByRole("button", { name: "Collapse sidebar" }).click();
@@ -53,7 +54,7 @@ test.describe("signed in", () => {
       await expect(hiddenLink).not.toBeFocused();
 
       await page.getByRole("button", { name: "Expand sidebar" }).click();
-      await expect.poll(width).toBe(280);
+      await expect.poll(width).toBe(240);
       await expect(sidebar).not.toHaveAttribute("inert");
     });
   }

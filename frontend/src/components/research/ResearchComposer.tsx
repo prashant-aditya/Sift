@@ -13,22 +13,14 @@ import {
 import { ArrowRight, Loader2, Search } from "lucide-react";
 
 import { useSources } from "@/hooks/useSources";
+import { SourceChip } from "@/components/shared/SourceChip";
+import { useResearchDefaults } from "@/lib/preferences";
 import { cn } from "@/lib/utils";
 import type { ResearchDepth } from "@/types/research";
 
 export const MIN_QUERY_CHARS = 3;
 export const MAX_QUERY_CHARS = 2000;
 const CHAR_COUNT_THRESHOLD = 1900;
-
-/** Icon colours from the design board; plugins use the muted colour. */
-const SOURCE_TINT: Record<string, string> = {
-  duckduckgo: "text-[#d9703f] dark:text-[#ee8a5e]",
-  wikipedia: "text-foreground",
-  hackernews: "text-[#c76a12] dark:text-[#f29a4a]",
-  arxiv: "text-[#3f5bd9] dark:text-[#9db2ff]",
-  reddit: "text-[#d9541f] dark:text-[#f4845a]",
-  stackoverflow: "text-[#b7791f] dark:text-[#f2b061]",
-};
 
 const DEPTHS: { value: ResearchDepth; label: string; hint: string }[] = [
   { value: "quick", label: "Quick", hint: "A fast answer from fewer sources" },
@@ -77,13 +69,19 @@ export function ResearchComposer({
     [sources],
   );
   // Track what the user switched off, so sources that load later (plugins)
-  // start selected.
-  const [deselected, setDeselected] = useState<Set<string>>(() => new Set());
+  // start selected. Until they change something, the saved defaults apply.
+  const defaults = useResearchDefaults();
+  const [ownDeselected, setDeselected] = useState<Set<string> | null>(null);
+  const deselected = useMemo(
+    () => ownDeselected ?? new Set(defaults.deselected),
+    [ownDeselected, defaults.deselected],
+  );
   const activeSources = useMemo(() => {
     const selected = availableSources.filter((n) => !deselected.has(n));
     return selected.length > 0 ? selected : availableSources;
   }, [availableSources, deselected]);
-  const [depth, setDepth] = useState<ResearchDepth>("standard");
+  const [ownDepth, setDepth] = useState<ResearchDepth | null>(null);
+  const depth = ownDepth ?? defaults.depth;
   const [touched, setTouched] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -105,8 +103,8 @@ export function ResearchComposer({
   const toggleSource = useCallback(
     (name: string) => {
       if (!availableSources.includes(name)) return;
-      setDeselected((prev) => {
-        const next = new Set(prev);
+      setDeselected(() => {
+        const next = new Set(deselected);
         if (next.has(name)) {
           next.delete(name);
         } else if (activeSources.length > 1) {
@@ -116,7 +114,7 @@ export function ResearchComposer({
         return next;
       });
     },
-    [availableSources, activeSources.length],
+    [availableSources, activeSources.length, deselected],
   );
 
   const submit = useCallback(() => {
@@ -230,47 +228,16 @@ export function ResearchComposer({
         aria-label="Sources"
         className="flex flex-wrap justify-center gap-2"
       >
-        {sources.map((s) => {
-          const Icon = s.icon;
-          const unavailable = s.available === false;
-          const reason = s.unavailableReason || "not available on this server";
-          const on = !unavailable && activeSources.includes(s.name);
-          const reasonId = `src-reason-${s.name}`;
-          return (
-            <button
-              key={s.name}
-              type="button"
-              role="switch"
-              aria-checked={on}
-              aria-label={`Toggle ${s.displayName} source`}
-              aria-disabled={unavailable || undefined}
-              aria-describedby={unavailable ? reasonId : undefined}
-              title={unavailable ? `${s.displayName} is unavailable: ${reason}` : s.description}
-              onClick={() => toggleSource(s.name)}
-              disabled={isStreaming}
-              data-state={unavailable ? "unavailable" : on ? "on" : "off"}
-              className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors",
-                unavailable
-                  ? "cursor-not-allowed border-dashed border-border text-muted-foreground/70"
-                  : on
-                    ? "border-primary/60 bg-primary/10 text-foreground"
-                    : "border-border bg-transparent text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <Icon
-                className={cn("size-3.5", unavailable || !on ? "opacity-60" : SOURCE_TINT[s.name] ?? "text-orchid")}
-                aria-hidden="true"
-              />
-              {s.displayName}
-              {unavailable && (
-                <span id={reasonId} className="sr-only">
-                  Unavailable: {reason}
-                </span>
-              )}
-            </button>
-          );
-        })}
+        {sources.map((s) => (
+          <SourceChip
+            key={s.name}
+            source={s}
+            label={`Toggle ${s.displayName} source`}
+            checked={activeSources.includes(s.name)}
+            onToggle={() => toggleSource(s.name)}
+            disabled={isStreaming}
+          />
+        ))}
       </div>
     </form>
   );

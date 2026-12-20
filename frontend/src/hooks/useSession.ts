@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { apiErrorMessage, apiFetch } from "@/lib/api";
 import {
   SESSIONS_CHANGED_EVENT,
-  toSessions,
+  fetchAllSessions,
   type ApiSessionList,
 } from "@/lib/sessions";
 import { MOCK_SESSIONS } from "@/lib/mock-sessions";
@@ -45,8 +45,7 @@ export function useSession(): UseSessionReturn {
     setError(null);
     try {
       // Own sessions plus those shared with this user (each carries `role`).
-      const data = await apiFetch<ApiSessionList>("/api/v1/sessions?include_shared=true");
-      setSessions(toSessions(data));
+      setSessions(await fetchAllSessions((path) => apiFetch<ApiSessionList>(path)));
     } catch (e) {
       setError(apiErrorMessage(e, "Couldn't load your sessions."));
       setSessions([]);

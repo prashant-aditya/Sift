@@ -33,7 +33,9 @@ for (const path of PAGES) {
   test(`text on ${path} uses Inter`, async ({ page }) => {
     // "load" waits for the stylesheets; before them every page is Times New Roman.
     await page.goto(path, { waitUntil: "load" });
-    for (const selector of ["body", "header", "main"]) {
+    // Sign in and sign up have their own layout, without the app header.
+    const containers = path.startsWith("/auth/") ? ["body", "main"] : ["body", "header", "main"];
+    for (const selector of containers) {
       await expect
         .poll(() => family(page, selector), { message: `${selector} on ${path}` })
         .toMatch(/^"?Inter"?,/);

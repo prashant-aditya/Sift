@@ -29,6 +29,10 @@ interface ResearchStreamProps {
   onCitationClick?: (id: number) => void;
   /** The source selected in the evidence panel: its markers are highlighted. */
   highlightedId?: number | null;
+  /** Accessible name of the answer region (default "Research results"). */
+  label?: string;
+  /** Announce new text as it streams (default true; off for saved answers). */
+  live?: boolean;
 }
 
 function CitationBadge({
@@ -137,6 +141,8 @@ export function ResearchStream({
   isStreaming,
   onCitationClick,
   highlightedId = null,
+  label = "Research results",
+  live = true,
 }: ResearchStreamProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [userScrolledUp, setUserScrolledUp] = useState(false);
@@ -289,10 +295,10 @@ export function ResearchStream({
       <div
         ref={containerRef}
         className="outline-none"
-        aria-live="polite"
-        aria-atomic="false"
+        aria-live={live ? "polite" : undefined}
+        aria-atomic={live ? "false" : undefined}
         role="region"
-        aria-label="Research results"
+        aria-label={label}
         tabIndex={0}
       >
         <article className="prose prose-neutral dark:prose-invert max-w-none">

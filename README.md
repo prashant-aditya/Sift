@@ -365,7 +365,7 @@ The frontend is developed independently from the backend. Where the backend isn'
   - Fetches from `GET /api/v1/sessions` (with mock fallback)
 - [x] Create `components/layout/AppShell.tsx`:
   - Full viewport height (`h-dvh`) flex layout: sidebar (left) + content column (Header + scrollable main) (right)
-  - Sidebar width: `280px` on desktop, hidden when collapsed (animated `transition-[width]`)
+  - Sidebar width: `280px` on desktop, hidden when collapsed (animated `transition-[width]`). *Redesign (M4.5): now a 240 px rail, per the design spec's 220–260 px.*
   - Only visible when authenticated (sidebar hidden for anonymous users)
   - Sidebar header: "Sessions" label + `PanelLeftClose` collapse button
   - Collapsed state: expand button rendered via `sidebarToggleSlot` in Header
@@ -579,7 +579,7 @@ The frontend is developed independently from the backend. Where the backend isn'
 ### Phase 2 Exit Criteria
 
 - [ ] All 7 days (Days 8–14) completed
-- [x] AppShell: authenticated users see 280px collapsible session sidebar; anonymous users see clean header only — checked signed in and signed out on `/` and `/dashboard`, including collapse/expand and the mobile menu (`e2e/app-shell.spec.ts`); a collapsed sidebar is `inert`, so its links leave the tab order
+- [x] AppShell: authenticated users see 280px collapsible session sidebar (240 px since the M4.5 redesign); anonymous users see clean header only — checked signed in and signed out on `/` and `/dashboard`, including collapse/expand and the mobile menu (`e2e/app-shell.spec.ts`); a collapsed sidebar is `inert`, so its links leave the tab order
 - [ ] Session sidebar loads, groups by date (Today/Yesterday/This Week/Older), click to view
 - [ ] Session detail page shows full conversation with past turns (query bubble + markdown + citations)
 - [ ] Follow-up questions stream below previous answer; conversation grows with `PastTurnView`
@@ -833,7 +833,7 @@ The frontend is developed independently from the backend. Where the backend isn'
 - [x] Fix any remaining issues
 
 **Checkpoint:**
-- [ ] Phase 3 exit criteria met (below) — all but "responsive and dark-mode", which waits for the M4.5 redesign
+- [x] Phase 3 exit criteria met (below) — the last row, "responsive and dark-mode", was met by the M4.5 redesign
 
 ---
 
@@ -848,7 +848,7 @@ The frontend is developed independently from the backend. Where the backend isn'
 - [x] Share dialog generates and copies link — checked with a second signed-in user: the viewer link opens read-only, the session appears in their sidebar marked Shared, and the owner sees them under People with access and can remove them or turn links off
 - [x] Scheduled research UI: create, edit, pause, delete — against the real backend, plus "Run now"; a run creates a session tagged Scheduled and a notification that opens it
 - [x] Notification bell with unread count and dropdown — real notifications, refreshed when opened, "Mark all as read"
-- [ ] All pages responsive and dark-mode compatible — not yet: the homepage's landing styles leak into the app in light mode; fixed by the M4.5 redesign
+- [x] All pages responsive and dark-mode compatible — M4.5 redesign: the landing's own styles are gone, and one set of theme tokens drives every page. `e2e/layout.spec.ts` checks 9 pages at 390, 768, 1280 and 1440 px (no sideways scroll, no overlapping controls, no clipped text), signed out in mock mode and signed in against the real backend; every page was reviewed in dark (the default) and light
 
 ---
 ---

@@ -40,9 +40,9 @@ test.describe("schedules (Phase 3 exit: scheduled research)", () => {
     const topic = `e2e-topic-${Date.now()}`;
 
     await page.goto("/settings/schedules");
-    await expect(page.getByRole("heading", { name: "Research schedules" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Scheduled research", level: 1 })).toBeVisible();
 
-    await page.getByLabel("Query template").fill("Latest developments in {topic}");
+    await page.getByLabel("Question").fill("Latest developments in {topic}");
     await page.getByLabel("Topics").fill(topic);
     await page.getByRole("button", { name: "Create schedule" }).click();
     await expect(page.getByText("Select at least one source")).toBeVisible();
@@ -62,8 +62,7 @@ test.describe("schedules (Phase 3 exit: scheduled research)", () => {
     await item.getByRole("button", { name: "Edit schedule" }).click();
     const dialog = page.getByRole("dialog", { name: "Edit schedule" });
     await dialog.getByLabel("Topics").fill(`${topic}, e2e-second`);
-    await dialog.getByRole("combobox").click();
-    await page.getByRole("option", { name: /Weekly/ }).click();
+    await dialog.getByRole("radio", { name: "Weekly" }).click();
     await dialog.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByText("Schedule saved")).toBeVisible();
     await expect(dialog).toBeHidden();
@@ -162,14 +161,13 @@ test.describe("dashboard (Phase 3 exit: analytics)", () => {
       await expect(page.getByText("No research yet")).toBeVisible();
       return;
     }
-    for (const title of [
-      "Research activity",
-      "Source performance",
-      "Cache stats",
-      "Top entities",
-      "Knowledge stats",
-    ]) {
-      await expect(page.getByText(title, { exact: true })).toBeVisible();
+    const main = page.getByRole("main");
+    // Stat tiles: cache stats and knowledge stats.
+    for (const label of ["Researches", "Sessions", "Knowledge graph", "Cache hit rate"]) {
+      await expect(main.getByText(label, { exact: true })).toBeVisible();
+    }
+    for (const title of ["Research activity", "Source health", "Recent sessions", "Top entities"]) {
+      await expect(main.getByRole("heading", { name: title, level: 2 })).toBeVisible();
     }
     await expect(page.getByText("Couldn't load analytics")).toHaveCount(0);
     expect(problems).toEqual([]);
