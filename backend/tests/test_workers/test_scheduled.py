@@ -417,3 +417,110 @@ class TestCeleryTasks:
             await engine.dispose()
 
         asyncio.run(_check())
+
+
+class TestProactiveAnalysis:
+    """The weekly proactive analysis (CP-4.6.4): Beat entry and tasks."""
+
+    def test_weekly_beat_on_monday_morning(self):
+        entry = celery_app.conf.beat_schedule["proactive-analysis-weekly"]
+        assert entry["task"] == "workers.scheduled.analyze_knowledge_gaps"
+        assert entry["schedule"] == crontab(hour=6, minute=0, day_of_week=1)
+        assert "workers.scheduled.analyze_knowledge_gaps" in celery_app.tasks
+        task = celery_app.tasks["workers.scheduled.analyze_user_knowledge"]
+        assert task.soft_time_limit > 15  # not the 15 s global default
+
+    @pytest.fixture()
+    def db_url(self, tmp_path, monkeypatch):
+        url = f"sqlite+aiosqlite:///{tmp_path / 'proactive.db'}"
+        monkeypatch.setenv("DATABASE_URL", url)
+        monkeypatch.setenv("PROACTIVE_TRENDING_ENABLED", "false")
+
+        async def _create() -> None:
+            class _S:
+                database_url = url
+
+            engine = create_engine(_S())  # type: ignore[arg-type]
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            await engine.dispose()
+
+        asyncio.run(_create())
+        return url
+
+    @staticmethod
+    def _run(url: str, fn: Any) -> Any:
+        async def _go() -> Any:
+            class _S:
+                database_url = url
+
+            engine = create_engine(_S())  # type: ignore[arg-type]
+            try:
+                return await fn(create_sessionmaker(engine))
+            finally:
+                await engine.dispose()
+
+        return asyncio.run(_go())
+
+    def test_beat_task_queues_each_active_user(self, db_url, monkeypatch):
+        async def _seed(sm) -> tuple[UUID, UUID]:
+            active, idle = await _add_user(sm), await _add_user(sm)
+            now = datetime.now(UTC)
+            async with sm() as s:
+                s.add_all(
+                    [
+                        ResearchSession(
+                            id=uuid.uuid4(), user_id=active, updated_at=now
+                        ),
+                        ResearchSession(
+                            id=uuid.uuid4(),
+                            user_id=idle,
+                            updated_at=now - timedelta(days=45),
+                        ),
+                    ]
+                )
+                await s.commit()
+            return active, idle
+
+        active, _ = self._run(db_url, _seed)
+        queued: list[dict] = []
+        monkeypatch.setattr(
+            scheduled.analyze_user_knowledge,
+            "apply_async",
+            lambda kwargs=None, **_kw: queued.append(kwargs or {}),
+        )
+        result = scheduled.analyze_knowledge_gaps.run()
+        assert result == {"queued": 1, "user_ids": [str(active)]}
+        assert queued == [{"user_id": str(active)}]
+
+    def test_user_task_saves_suggestions_and_notifies(self, db_url):
+        from app.db.models import KnowledgeEntity, ResearchSuggestion
+
+        async def _seed(sm) -> UUID:
+            user = await _add_user(sm)
+            async with sm() as s:
+                s.add(
+                    KnowledgeEntity(
+                        id=uuid.uuid4(),
+                        user_id=user,
+                        name="raft",
+                        type="algorithm",
+                        mention_count=3,
+                    )
+                )
+                await s.commit()
+            return user
+
+        user = self._run(db_url, _seed)
+        result = scheduled.analyze_user_knowledge.run(user_id=str(user))
+        assert result["status"] == "ok" and result["new"] == 1
+
+        async def _check(sm) -> None:
+            async with sm() as s:
+                row = (await s.execute(select(ResearchSuggestion))).scalar_one()
+                assert row.title == "Explore raft"
+            [note] = await _notifications(sm, user)
+            assert note.type == "proactive_research"
+            assert note.suggestion_id == row.id
+
+        self._run(db_url, _check)

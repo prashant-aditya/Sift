@@ -15,6 +15,7 @@ from app.api.routes.schedules import router as schedules_router
 from app.api.routes.sessions import router as sessions_router
 from app.api.routes.sharing import router as sharing_router
 from app.api.routes.sources import router as sources_router
+from app.api.routes.suggestions import router as suggestions_router
 from app.api.routes.traces import router as traces_router
 from app.cache.embedding_cache import EmbeddingCache
 from app.cache.redis_cache import ResearchCache
@@ -124,6 +125,7 @@ def create_app() -> FastAPI:
     app.include_router(sessions_router)
     app.include_router(sharing_router)
     app.include_router(sources_router)
+    app.include_router(suggestions_router)
     app.include_router(traces_router)
 
     return app
