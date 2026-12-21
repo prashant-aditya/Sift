@@ -47,7 +47,9 @@ AGENT_EXPANDED_TAG = "agent-expanded"
 class AgentStep(BaseModel):
     """One planned action: what the agent decided to do and why."""
 
-    action: ActionType
+    #: One of ActionType, or the name of a tool added with
+    #: AGENT_EXTRA_TOOLS (docs/adding-agent-tools.md).
+    action: str
     reasoning: str = ""
     params: dict[str, Any] = Field(default_factory=dict)
     agent: AgentType = "coordinator"

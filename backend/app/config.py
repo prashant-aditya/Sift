@@ -88,6 +88,9 @@ class Settings(BaseSettings):
     agent_multi_enabled: bool = True
     # How long one specialist (or the fact-check) may take before it is left out.
     agent_specialist_timeout_s: float = 75.0
+    # Extra agent tools, as comma-separated "package.module:ClassName" entries
+    # (docs/adding-agent-tools.md). Empty: the built-in tools only.
+    agent_extra_tools: str = ""
     # Proactive suggestions (Sprint 13): look for the user's topics on the
     # Hacker News front page (and r/programming when Reddit keys are set).
     proactive_trending_enabled: bool = True

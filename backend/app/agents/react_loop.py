@@ -369,7 +369,7 @@ class ReActLoop:
         system = AGENT_REASONING_SYSTEM_PROMPT.format(
             focus=self._profile.focus,
             actions="\n".join(tool_lines),
-            action_names=", ".join(ACTIONS),
+            action_names=", ".join(self._action_names()),
         )
         sources = ", ".join(env.available_sources()) or "none"
         preferred = [n for n in env.preferred if n in env.available_sources()]
@@ -407,7 +407,7 @@ class ReActLoop:
         if not data:
             return None
         action = str(data.get("action") or "").strip().lower()
-        if action not in ACTIONS:
+        if action not in ACTIONS and self._registry.get(action) is None:
             return None
         params = data.get("params") if isinstance(data.get("params"), dict) else {}
         reasoning = str(data.get("reasoning") or "").strip()[:600]
@@ -450,17 +450,34 @@ class ReActLoop:
         elif step.action in ("search", "refine", "expand", "verify"):
             if self._all_searched(step, state, env):
                 reason = "already searched"
+        elif step.action not in ACTIONS and any(
+            s.step.action == step.action and s.step.params == step.params
+            for s in state.completed_steps
+        ):
+            # An added tool (AGENT_EXTRA_TOOLS) asked to do the same again.
+            reason = "already ran with these parameters"
 
         if not reason:
             if not step.reasoning:
                 step.reasoning = (
                     "The evidence answers the question; " + self._next_step_text() + "."
                     if step.action == "synthesize"
-                    else _DEFAULT_REASONING.get(step.action, "")
+                    else self._default_reasoning(step.action)
                 )
             return step, ""
         fallback = self._policy(state, env)
         return fallback, reason
+
+    def _action_names(self) -> list[str]:
+        """Every action the model may choose: the loop's own plus each
+        registered tool (built-in or added with ``AGENT_EXTRA_TOOLS``)."""
+        return list(dict.fromkeys(["decompose", *self._registry.names, "synthesize"]))
+
+    def _default_reasoning(self, action: str) -> str:
+        if action in _DEFAULT_REASONING:
+            return _DEFAULT_REASONING[action]
+        tool = self._registry.get(action)
+        return (tool.default_reasoning if tool else "") or f"Using the {action} tool."
 
     @staticmethod
     def _all_searched(step: AgentStep, state: AgentState, env: ResearchEnv) -> bool:

@@ -61,3 +61,8 @@ jobs:
         run: |
           pytest -v --cov=app --cov-fail-under=85
 
+      # CP-4.8.4: the agent code on its own must stay at 85%+ (same run's data).
+      - name: Agent coverage gate
+        run: |
+          python -m coverage report --include="app/agents/*" --fail-under=85
+
