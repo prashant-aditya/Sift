@@ -775,6 +775,13 @@ data: {
 }
 ```
 
+A run that fails ends with `error` instead of `complete`. `code` is one of `model_timeout`, `model_rate_limited`, `model_unavailable`, `timeout` or `server_error`:
+
+```
+event: error
+data: {"message": "The AI model is over its usage limit right now. Please try again in a minute.", "code": "model_rate_limited", "session_id": "sess_abc123"}
+```
+
 ### Sessions
 
 | Method | Endpoint | Description |
@@ -2394,6 +2401,12 @@ Where the build differs from the plan below:
   - Model choice, measured on Sift's own prompts: Nemotron 3.5 Lightning (30B, 3B active) answered with its first token in 0.5 s, finished in 4–7 s, cited every source and returned valid JSON for agent judgements in 1–2 s. Qwen4 35B (3B active) was as fast for answers but slower for JSON (3–4 s). Other models on the key either couldn't turn thinking off or timed out.
   - NVIDIA's reasoning models think before answering by default, which used up the reply budget and returned empty answers. Every NVIDIA request now sends `chat_template_kwargs` with thinking off (`NVIDIA_DISABLE_THINKING=false` to keep it).
   - Checked live with an invalid Gemini key: a Quick and a Deep run both completed. The question split, routing, fact-check and answers all came from the fallback, with no errors. The log notes each switch ("The synthesis call failed on the main model (…); using …"), and the trace records `llm_fallback`.
+- **Run results and timestamps (Sprint 14 clean-up):**
+  - Timestamps are UTC with an explicit offset (`2026-12-21T05:47:46.556143Z`). Before, they were naive (`2026-12-21T05:47:46`), and browsers read them as local time, so in IST a new session showed as "about 6 hours ago". Every timestamp column uses `UTCDateTime` (`app/db/models.py`), which stores UTC and returns aware values, including on SQLite.
+  - A failed run ends with `error {message, code, session_id}`. `message` is written for people; `code` says what happened: `model_timeout`, `model_rate_limited` (quota or 429), `model_unavailable` (any other model error), `timeout`, or `server_error`. When both the main model and the fallback fail, the message says the AI model couldn't answer instead of "Something went wrong".
+  - A first question that fails no longer leaves an empty "Untitled session": a session with no saved turn is deleted, along with its vector collection. Follow-ups never delete anything.
+  - `complete` carries `latency_ms`, the run's time end to end (it was documented but never sent).
+  - Checked live: with both model keys invalid, the run ended with `model_unavailable` and its session returned 404; a real Quick run sent `latency_ms: 26830` for a 27 s run.
 
 ---
 

@@ -16,10 +16,7 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
-TIMEOUT_MESSAGE = (
-    "The AI model took too long to answer. Please try again, "
-    "or switch to a faster model (LLM_MODEL)."
-)
+TIMEOUT_MESSAGE = "The AI model took too long to answer. Please try again in a moment."
 
 
 class LLMTimeoutError(TimeoutError):

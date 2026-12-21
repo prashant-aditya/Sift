@@ -23,7 +23,7 @@ import httpx
 
 from app.cache.redis_cache import ResearchCache
 from app.config import get_settings
-from app.core.llm_timeouts import TIMEOUT_MESSAGE
+from app.core.llm_timeouts import TIMEOUT_MESSAGE, LLMTimeoutError
 from app.core.prompts import NO_SOURCES_RESPONSE
 from app.core.query_analyzer import QueryAnalyzer
 from app.core.synthesizer import Synthesizer
@@ -66,28 +66,81 @@ class FanOut:
 
 
 FAILED_MESSAGE = "Research failed on the server. Please try again."
+MODEL_BUSY_MESSAGE = (
+    "The AI model is over its usage limit right now. Please try again in a minute."
+)
+MODEL_FAILED_MESSAGE = (
+    "The AI model couldn't write an answer right now. Please try again."
+)
+
+
+def _model_status(exc: BaseException) -> Optional[int]:
+    """The HTTP status of a failed call to a model (Gemini or NVIDIA), or
+    ``None`` when *exc* didn't come from a model."""
+    from google.genai import errors as genai_errors
+
+    if isinstance(exc, genai_errors.APIError):
+        return int(exc.code or 0) or 500
+    if isinstance(exc, httpx.HTTPStatusError):
+        model_host = httpx.URL(get_settings().nvidia_base_url).host
+        if exc.request.url.host == model_host:
+            return exc.response.status_code
+    return None
+
+
+def failure_reason(exc: BaseException) -> tuple[str, str]:
+    """``(code, message)`` for the ``error`` event that ends a failed run.
+
+    The message is written for the reader; the code lets the client tell a
+    busy model (try again later) from a broken server.
+    """
+    if isinstance(exc, LLMTimeoutError):
+        return "model_timeout", TIMEOUT_MESSAGE
+    status = _model_status(exc)
+    if status == 429:
+        return "model_rate_limited", MODEL_BUSY_MESSAGE
+    if status is not None:
+        return "model_unavailable", MODEL_FAILED_MESSAGE
+    if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+        return "timeout", TIMEOUT_MESSAGE
+    return "server_error", FAILED_MESSAGE
 
 
 async def _guarded(
     events: AsyncGenerator[dict[str, str], None], *, session_id: str
 ) -> AsyncGenerator[dict[str, str], None]:
     """Pass events through; an unexpected failure ends the stream with an
-    ``error`` event instead of a broken connection."""
+    ``error`` event instead of a broken connection.
+
+    ``complete`` gains ``latency_ms``: the run's time from here to the end.
+    """
+    started = time.perf_counter()
     try:
         async for ev in events:
+            if ev.get("event") == "complete":
+                data = json.loads(ev["data"])
+                data.setdefault(
+                    "latency_ms", int((time.perf_counter() - started) * 1000)
+                )
+                ev = _sse_event("complete", data)
             yield ev
     except asyncio.CancelledError:
         raise
-    except (TimeoutError, httpx.TimeoutException) as exc:
-        logger.error(
-            "Research pipeline timed out session=%s: %s", session_id, exc, exc_info=True
-        )
+    except Exception as exc:
+        code, message = failure_reason(exc)
+        if code == "server_error":
+            logger.exception("Research pipeline failed session=%s", session_id)
+        else:
+            logger.error(
+                "Research pipeline failed session=%s (%s): %s: %s",
+                session_id,
+                code,
+                type(exc).__name__,
+                str(exc)[:300],
+            )
         yield _sse_event(
-            "error", {"message": TIMEOUT_MESSAGE, "session_id": session_id}
+            "error", {"message": message, "code": code, "session_id": session_id}
         )
-    except Exception:
-        logger.exception("Research pipeline failed session=%s", session_id)
-        yield _sse_event("error", {"message": FAILED_MESSAGE, "session_id": session_id})
 
 
 def _source_events(stats: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
@@ -446,6 +499,7 @@ class ResearchOrchestrator:
         await self._persist_session(
             session_id, user_id=user_id, tags=tags, name=session_name
         )
+        failed = False
         async for ev in _guarded(
             self._run_pipeline(
                 session_id=session_id,
@@ -458,7 +512,42 @@ class ResearchOrchestrator:
             ),
             session_id=session_id,
         ):
+            failed = failed or ev.get("event") == "error"
             yield ev
+        if failed:
+            await self._discard_if_empty(session_id)
+
+    async def _discard_if_empty(self, session_id: str) -> None:
+        """Delete a new session whose first question failed before any turn
+        was saved, so the history doesn't fill with empty sessions."""
+        if self._db_sessionmaker is None:
+            return
+        try:
+            from sqlalchemy import delete, exists, select
+
+            from app.db.models import ResearchSession, ResearchTurn
+
+            sid = UUID(session_id)
+            async with self._db_sessionmaker() as db:
+                has_turns = (
+                    await db.execute(
+                        select(exists().where(ResearchTurn.session_id == sid))
+                    )
+                ).scalar()
+                if has_turns:
+                    return
+                await db.execute(
+                    delete(ResearchSession).where(ResearchSession.id == sid)
+                )
+                await db.commit()
+        except Exception:
+            logger.exception("Failed to discard empty session %s", session_id)
+            return
+        try:
+            self._vector_store.delete_session(session_id)
+        except Exception:
+            logger.warning("Failed to drop the vectors of session %s", session_id)
+        annotate(discarded_empty_session=True)
 
     async def _run_pipeline(
         self,

@@ -18,11 +18,44 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy import Uuid as SAUuid
+from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.types import TypeDecorator
 
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+class UTCDateTime(TypeDecorator[datetime]):
+    """A timestamp that is always UTC with its offset, on every database.
+
+    SQLite drops the offset, so its values came back without a time zone and
+    the API sent them as ``2026-12-20T22:22:59``, which browsers read as
+    local time (hours off outside UTC). Values are stored as UTC and always
+    loaded as UTC-aware; naive values are taken to be UTC already.
+    """
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(
+        self, value: Optional[datetime], dialect: Dialect
+    ) -> Optional[datetime]:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    def process_result_value(
+        self, value: Optional[datetime], dialect: Dialect
+    ) -> Optional[datetime]:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
 
 
 DEFAULT_SESSION_NAME = "Untitled session"
@@ -49,10 +82,10 @@ class Base(DeclarativeBase):
 
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, nullable=False
+        UTCDateTime(), default=_utcnow, nullable=False
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+        UTCDateTime(), default=_utcnow, onupdate=_utcnow, nullable=False
     )
 
 
@@ -86,7 +119,7 @@ class ResearchSession(Base, TimestampMixin):
         String(32), default="active", index=True, nullable=False
     )
     archived_at: Mapped[Optional[datetime]] = mapped_column(
-        DateTime(timezone=True), nullable=True
+        UTCDateTime(), nullable=True
     )
     # Where a session came from, e.g. "scheduled" (Sprint 10) or "proactive".
     tags: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
@@ -170,10 +203,10 @@ class KnowledgeEntity(Base, TimestampMixin):
     aliases: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     mention_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     first_seen: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, nullable=False
+        UTCDateTime(), default=_utcnow, nullable=False
     )
     last_seen: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, nullable=False
+        UTCDateTime(), default=_utcnow, nullable=False
     )
 
     __table_args__ = (
@@ -233,7 +266,7 @@ class KnowledgeEntitySession(Base):
         index=True,
     )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, nullable=False
+        UTCDateTime(), default=_utcnow, nullable=False
     )
 
 
@@ -265,9 +298,7 @@ class ResearchSchedule(Base, TimestampMixin):
     sources: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     depth: Mapped[str] = mapped_column(String(16), default="standard", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    last_run: Mapped[Optional[datetime]] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    last_run: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     # {topic: [source urls]} from the previous run, to report what's new.
     last_results: Mapped[dict[str, Any]] = mapped_column(
         JSON, default=dict, nullable=False
@@ -340,9 +371,7 @@ class SessionShareLink(Base, TimestampMixin):
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
     )
-    revoked_at: Mapped[Optional[datetime]] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
 
 
 class AgentTrace(Base, TimestampMixin):
@@ -409,7 +438,7 @@ class ResearchSuggestion(Base, TimestampMixin):
         nullable=True,
     )
     executed_at: Mapped[Optional[datetime]] = mapped_column(
-        DateTime(timezone=True), nullable=True
+        UTCDateTime(), nullable=True
     )
 
     __table_args__ = (
