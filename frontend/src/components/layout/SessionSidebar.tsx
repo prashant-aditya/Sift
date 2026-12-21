@@ -8,6 +8,7 @@ import {
   MessageSquare,
   Archive,
   CalendarClock,
+  Lightbulb,
   Loader2,
   Users,
   SearchX,
@@ -197,6 +198,12 @@ function SessionItem({ session, onArchive, onNavigate }: SessionItemProps) {
               <Badge variant="outline" className="h-4 gap-1 px-1.5 py-0 text-[10px] leading-none">
                 <CalendarClock className="size-2.5" aria-hidden="true" />
                 Scheduled
+              </Badge>
+            )}
+            {session.tags?.includes("proactive") && (
+              <Badge variant="outline" className="h-4 gap-1 px-1.5 py-0 text-[10px] leading-none">
+                <Lightbulb className="size-2.5" aria-hidden="true" />
+                Suggested
               </Badge>
             )}
           </span>

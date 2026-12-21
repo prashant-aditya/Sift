@@ -107,7 +107,9 @@ function NoResultsState({ onRetry }: { onRetry?: () => void }) {
   );
 }
 
-function ErrorState({
+/** A failed run, with its details and an optional retry. Also used for
+ * follow-ups on the session page. */
+export function ResearchErrorState({
   error,
   onRetry,
 }: {
@@ -224,7 +226,7 @@ export function ResearchView({
 
   let body: React.ReactNode;
   if (isError && error) {
-    body = <ErrorState error={error} onRetry={onRetry} />;
+    body = <ResearchErrorState error={error} onRetry={onRetry} />;
   } else if (hasNoResults) {
     body = <NoResultsState onRetry={onRetry} />;
   } else if (isInitialLoading || !tokens) {

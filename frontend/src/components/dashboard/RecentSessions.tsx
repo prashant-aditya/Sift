@@ -10,6 +10,7 @@ import type { Session } from "@/types/session";
 function detail(session: Session): string {
   const parts = [formatRelativeTime(session.updated_at)];
   if (session.tags?.includes("scheduled")) parts.push("scheduled");
+  if (session.tags?.includes("proactive")) parts.push("suggested");
   if ((session.role ?? "owner") !== "owner") parts.push("shared with you");
   return parts.join(" · ");
 }

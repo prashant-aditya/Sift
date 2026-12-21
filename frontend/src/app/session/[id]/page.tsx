@@ -17,6 +17,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { RunProgress } from "@/components/research/RunProgress";
+import { ResearchErrorState } from "@/components/research/ResearchView";
 import { ResearchStream } from "@/components/research/ResearchStream";
 import { EvidencePanel } from "@/components/research/EvidencePanel";
 import { FollowUpInput } from "@/components/research/FollowUpInput";
@@ -379,6 +380,12 @@ export default function SessionDetailPage({
                 answering={["retrieving", "synthesizing", "complete"].includes(research.phase)}
                 summary={research.agentSummary}
               />
+              {research.phase === "error" && research.error && (
+                <ResearchErrorState
+                  error={research.error}
+                  onRetry={followUpQuery ? () => handleFollowUp(followUpQuery) : undefined}
+                />
+              )}
               {research.tokens && (
                 <article aria-label="Follow-up answer" className="rounded-[16px] border border-border bg-surface-2 px-6 py-[22px]">
                   <ResearchStream

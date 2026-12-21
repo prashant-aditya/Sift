@@ -7,6 +7,7 @@ import {
   CalendarClock,
   ChevronRight,
   Library as LibraryIcon,
+  Lightbulb,
   Loader2,
   Network,
   Plus,
@@ -48,6 +49,8 @@ const SORTS: { value: Sort; label: string }[] = [
 
 const isShared = (s: Session) => (s.role ?? "owner") !== "owner";
 const isScheduled = (s: Session) => Boolean(s.tags?.includes("scheduled"));
+/** Started from a proactive suggestion. */
+const isSuggested = (s: Session) => Boolean(s.tags?.includes("proactive"));
 
 function sortSessions(list: Session[], sort: Sort): Session[] {
   const by = {
@@ -62,9 +65,10 @@ function sortSessions(list: Session[], sort: Sort): Session[] {
 function Tags({ session }: { session: Session }) {
   const tags: { label: string; icon: typeof Users; accent?: boolean }[] = [];
   if (isScheduled(session)) tags.push({ label: "Scheduled", icon: CalendarClock, accent: true });
+  if (isSuggested(session)) tags.push({ label: "Suggested", icon: Lightbulb, accent: true });
   if (isShared(session)) tags.push({ label: `Shared · ${session.role}`, icon: Users });
   for (const t of session.tags ?? []) {
-    if (t !== "scheduled") tags.push({ label: t.charAt(0).toUpperCase() + t.slice(1), icon: LibraryIcon });
+    if (t !== "scheduled" && t !== "proactive") tags.push({ label: t.charAt(0).toUpperCase() + t.slice(1), icon: LibraryIcon });
   }
   if (tags.length === 0) return <span className="text-muted-foreground">—</span>;
   return (
@@ -169,7 +173,13 @@ export default function LibraryPage() {
                 className="flex flex-col gap-2.5 rounded-[16px] border border-border bg-card px-5 py-4 transition-colors hover:border-muted-foreground/40"
               >
                 <span className="meta-label !text-[10px]">
-                  {isScheduled(s) ? "Scheduled" : isShared(s) ? "Shared" : "Research"}
+                  {isScheduled(s)
+                    ? "Scheduled"
+                    : isSuggested(s)
+                      ? "Suggested"
+                      : isShared(s)
+                        ? "Shared"
+                        : "Research"}
                 </span>
                 <span className="line-clamp-2 text-[15px] font-medium leading-snug">{s.title}</span>
                 <span className="text-xs text-muted-foreground">Updated {formatRelativeTime(s.updated_at)}</span>
@@ -257,8 +267,20 @@ export default function LibraryPage() {
           {/* Phones: one row per session, as on the mobile design board. */}
           <ul className="flex flex-col gap-2.5 md:hidden" aria-label="Sessions">
             {shown.map((s) => {
-              const Icon = isScheduled(s) ? CalendarClock : isShared(s) ? Users : Network;
-              const tag = isScheduled(s) ? "Scheduled" : isShared(s) ? "Shared" : null;
+              const Icon = isScheduled(s)
+                ? CalendarClock
+                : isSuggested(s)
+                  ? Lightbulb
+                  : isShared(s)
+                    ? Users
+                    : Network;
+              const tag = isScheduled(s)
+                ? "Scheduled"
+                : isSuggested(s)
+                  ? "Suggested"
+                  : isShared(s)
+                    ? "Shared"
+                    : null;
               return (
                 <li key={s.id}>
                   <Link
