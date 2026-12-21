@@ -4,12 +4,18 @@ Entity extraction, agent reasoning, evaluation and suggestion features need
 one prompt in and text or a JSON object out. ``LLMClient`` hides the
 google/nvidia split that ``QueryAnalyzer`` and ``Synthesizer`` implement
 inline, and records every call with ``llm_call`` for tracing.
+
+It also holds the fallback model: when a call to the main model fails (quota
+or rate limit, server or network error, or no answer in time), every model
+call in the backend retries once on ``Settings.llm_fallback_model``.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import re
+from dataclasses import dataclass
 from typing import Any, Optional
 
 import httpx
@@ -18,7 +24,9 @@ from google.genai import types
 
 from app.config import get_settings
 from app.core.llm_timeouts import within
-from app.observability import llm_call
+from app.observability import annotate, llm_call
+
+logger = logging.getLogger(__name__)
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL | re.IGNORECASE)
 
@@ -96,11 +104,70 @@ def parse_json_object(raw: str) -> Optional[dict[str, Any]]:
     return None
 
 
+@dataclass(frozen=True)
+class FallbackModel:
+    """The model a call switches to when the main model fails."""
+
+    provider: str
+    model: str
+    api_key: str
+
+
+def fallback_model(*, provider: str, model: str) -> Optional[FallbackModel]:
+    """The configured fallback for a main *provider*/*model*, or ``None``.
+
+    ``None`` when the fallback is switched off, has no API key, or is the
+    main model itself.
+    """
+    settings = get_settings()
+    fb_provider = (settings.llm_fallback_provider or "").strip().lower()
+    fb_model = (settings.llm_fallback_model or "").strip()
+    if fb_provider != "nvidia" or not fb_model or not settings.nvidia_api_key:
+        return None
+    if (provider or "").lower() == fb_provider and model == fb_model:
+        return None
+    return FallbackModel(
+        provider=fb_provider, model=fb_model, api_key=settings.nvidia_api_key
+    )
+
+
+def start_limit(seconds: float, fallback: Optional[FallbackModel]) -> float:
+    """How long the main model may take to start: shorter with a fallback."""
+    if fallback is None:
+        return seconds
+    return min(seconds, get_settings().llm_fallback_after_s)
+
+
+def note_fallback(role: str, exc: BaseException, fallback: FallbackModel) -> None:
+    """Log and trace a switch to the fallback model."""
+    logger.warning(
+        "The %s call failed on the main model (%s: %s); using %s",
+        role,
+        type(exc).__name__,
+        str(exc)[:200],
+        fallback.model,
+    )
+    annotate(llm_fallback=fallback.model, llm_fallback_reason=type(exc).__name__)
+
+
+def nvidia_options() -> dict[str, Any]:
+    """Extra request fields for NVIDIA's endpoint.
+
+    Reasoning models there think before answering unless told not to, which
+    can use the whole ``max_tokens`` budget and leave the answer empty.
+    """
+    if not get_settings().nvidia_disable_thinking:
+        return {}
+    return {"chat_template_kwargs": {"thinking": False, "enable_thinking": False}}
+
+
 class LLMClient:
     """One-shot text/JSON generation on the configured provider.
 
     Parameters fall back to ``Settings``: ``llm_provider`` picks Gemini
-    ("google", the default) or NVIDIA's OpenAI-compatible endpoint.
+    ("google", the default) or NVIDIA's OpenAI-compatible endpoint. A call
+    that fails on that model is retried once on the fallback model, unless
+    *fallback* is false.
     """
 
     def __init__(
@@ -109,6 +176,7 @@ class LLMClient:
         provider: Optional[str] = None,
         api_key: Optional[str] = None,
         model: Optional[str] = None,
+        fallback: bool = True,
     ) -> None:
         settings = get_settings()
         self._provider = (provider or settings.llm_provider or "google").lower()
@@ -120,6 +188,12 @@ class LLMClient:
         self._model = model or settings.llm_model
         self._nvidia_base_url = settings.nvidia_base_url.rstrip("/")
         self._client: Any = None  # genai.Client, created on first use
+        self._fallback = (
+            fallback_model(provider=self._provider, model=self._model)
+            if fallback
+            else None
+        )
+        self._fallback_client: Optional[LLMClient] = None
 
     @property
     def model(self) -> str:
@@ -135,7 +209,51 @@ class LLMClient:
         max_tokens: int = 2048,
         json_mode: bool = False,
     ) -> str:
-        """Return the model's reply to *prompt* under *system*."""
+        """Return the model's reply to *prompt* under *system*.
+
+        Errors on the main model are retried on the fallback model, when one
+        is configured; the fallback's own errors raise.
+        """
+        try:
+            return await self._generate_once(
+                system=system,
+                prompt=prompt,
+                role=role,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                json_mode=json_mode,
+            )
+        except Exception as exc:  # noqa: BLE001 - any model failure can fall back
+            if self._fallback is None:
+                raise
+            note_fallback(role, exc, self._fallback)
+            if self._fallback_client is None:
+                fb = self._fallback
+                self._fallback_client = LLMClient(
+                    provider=fb.provider,
+                    api_key=fb.api_key,
+                    model=fb.model,
+                    fallback=False,
+                )
+            return await self._fallback_client.generate_text(
+                system=system,
+                prompt=prompt,
+                role=role,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                json_mode=json_mode,
+            )
+
+    async def _generate_once(
+        self,
+        *,
+        system: str,
+        prompt: str,
+        role: str,
+        temperature: float,
+        max_tokens: int,
+        json_mode: bool,
+    ) -> str:
         if self._provider == "nvidia":
             return await self._generate_via_nvidia(
                 system=system,
@@ -216,6 +334,7 @@ class LLMClient:
             "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": False,
+            **nvidia_options(),
         }
         with llm_call(
             provider="nvidia",

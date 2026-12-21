@@ -65,6 +65,17 @@ class Settings(BaseSettings):
     llm_first_token_timeout_s: float = 60.0
     llm_stream_idle_timeout_s: float = 30.0
     llm_request_timeout_s: float = 90.0
+    # Fallback model, used when a call to the main model fails: quota or rate
+    # limit, server or network error, or no answer in time. Only "nvidia" is
+    # supported, and it needs NVIDIA_API_KEY; an empty provider turns it off.
+    llm_fallback_provider: str = "nvidia"
+    llm_fallback_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
+    # With a fallback available, how long the answer and the question split
+    # may take to start on the main model before switching to the fallback.
+    llm_fallback_after_s: float = 20.0
+    # NVIDIA-hosted reasoning models think before answering by default, which
+    # can use up the whole reply budget; ask them to answer directly.
+    nvidia_disable_thinking: bool = True
     # Deep-mode agents: "deep" research runs the ReAct agent (off: the fixed
     # pipeline, like the other depths). The iteration budget, the time after
     # which the agent stops researching and answers, and how long the

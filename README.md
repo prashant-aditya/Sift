@@ -2387,6 +2387,13 @@ Where the build differs from the plan below:
   - Extras: `POST /api/v1/suggestions/refresh` (analyze now; the dashboard's "Check now") and `POST /api/v1/suggestions/{id}/dismiss` (204).
   - CP-4.6.2 and the notification endpoints in CP-4.6.3 were built in Sprint 10 (migration 0004, including `suggestion_id` and `suggestion_query`) and are ticked here.
   - Measured live: refresh 0.8–1.8 s; a Quick run of a suggestion about 60 s end to end (same pipeline as `/research`).
+- **Model fallback (after Sprint 13):**
+  - Every model call (question split, answer, agents, entity extraction and the follow-up summary) is retried once on a fallback model when the main model fails. That covers a quota or rate limit, a server or network error, or no answer in time. Default: `nvidia/nemotron-3.5-lightning-30b-a3b` on NVIDIA's endpoint, used only when `NVIDIA_API_KEY` is set. Settings: `LLM_FALLBACK_PROVIDER` (empty = off), `LLM_FALLBACK_MODEL`, `LLM_FALLBACK_AFTER_S`.
+  - Why: Gemini's free tier failed live runs with 429 RESOURCE_EXHAUSTED and with answers that never started ("The answer gave nothing for 60s").
+  - The answer switches only before its first token: an error, or no start within `LLM_FALLBACK_AFTER_S` (20 s; without a fallback the main model keeps the full `LLM_FIRST_TOKEN_TIMEOUT_S`). The question split gets the same shorter wait. A failure after the answer has started still ends the run, because restarting would repeat text already shown.
+  - Model choice, measured on Sift's own prompts: Nemotron 3.5 Lightning (30B, 3B active) answered with its first token in 0.5 s, finished in 4–7 s, cited every source and returned valid JSON for agent judgements in 1–2 s. Qwen4 35B (3B active) was as fast for answers but slower for JSON (3–4 s). Other models on the key either couldn't turn thinking off or timed out.
+  - NVIDIA's reasoning models think before answering by default, which used up the reply budget and returned empty answers. Every NVIDIA request now sends `chat_template_kwargs` with thinking off (`NVIDIA_DISABLE_THINKING=false` to keep it).
+  - Checked live with an invalid Gemini key: a Quick and a Deep run both completed. The question split, routing, fact-check and answers all came from the fallback, with no errors. The log notes each switch ("The synthesis call failed on the main model (…); using …"), and the trace records `llm_fallback`.
 
 ---
 

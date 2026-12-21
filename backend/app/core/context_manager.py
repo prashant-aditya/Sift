@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.core.llm import LLMClient, fallback_model, note_fallback
 from app.db.models import ResearchSession, ResearchTurn
 from app.observability import annotate, llm_call, traced
 
@@ -174,6 +175,7 @@ class ContextManager:
 
         client = genai.Client(api_key=settings.google_api_key)
         model = settings.llm_model
+        fallback = fallback_model(provider="google", model=model)
 
         system = (
             "You summarize long research conversations.\n"
@@ -185,7 +187,7 @@ class ContextManager:
             "Be concise and structured."
         )
 
-        async def _summarize(text: str) -> str:
+        async def _summarize_on_gemini(text: str) -> str:
             with llm_call(
                 provider="google",
                 model=model,
@@ -205,6 +207,26 @@ class ContextManager:
                     ),
                 )
             return (resp.text or "").strip()
+
+        async def _summarize(text: str) -> str:
+            try:
+                return await _summarize_on_gemini(text)
+            except Exception as exc:  # noqa: BLE001 - any model failure can fall back
+                if fallback is None:
+                    raise
+                note_fallback("context_summary", exc, fallback)
+                return await LLMClient(
+                    provider=fallback.provider,
+                    api_key=fallback.api_key,
+                    model=fallback.model,
+                    fallback=False,
+                ).generate_text(
+                    system=system,
+                    prompt=text,
+                    role="context_summary",
+                    temperature=0.2,
+                    max_tokens=cls.SUMMARY_TOKEN_BUDGET,
+                )
 
         return _summarize
 
