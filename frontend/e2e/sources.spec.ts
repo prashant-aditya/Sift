@@ -104,6 +104,10 @@ test("live sources: plugins, unavailable sources and per-source results", async 
     timeout: 150_000,
   });
   await waitForResearchDone(page);
+  // Signed in: the new session is saved, and a toast says so, with a way to open it.
+  const saved = page.locator("[data-sonner-toast]").filter({ hasText: "Saved to your library" });
+  await expect(saved).toBeVisible();
+  await expect(saved.getByRole("button", { name: "Open" })).toBeVisible();
   const fromCache = await pills
     .getByRole("status", { name: /From cache/ })
     .count();

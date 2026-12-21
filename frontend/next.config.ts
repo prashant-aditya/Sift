@@ -1,7 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // Default output is the recommended setup for Vercel deployments.
+  // Vercel uses the default output. The Docker image sets NEXT_OUTPUT=standalone
+  // to get a self-contained server (.next/standalone/server.js).
+  output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
 };
 
 export default nextConfig;

@@ -8,8 +8,6 @@ import {
   type ReactNode,
   type ComponentPropsWithoutRef,
 } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { ArrowDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -20,6 +18,7 @@ import {
   TooltipProvider,
 } from "@/components/ui/tooltip";
 import { SOURCE_MAP } from "@/lib/constants";
+import { LazyMarkdown, preloadMarkdown } from "./LazyMarkdown";
 import type { Citation } from "@/types/research";
 
 interface ResearchStreamProps {
@@ -149,6 +148,9 @@ export function ResearchStream({
   const containerRef = useRef<HTMLDivElement>(null);
   const [userScrolledUp, setUserScrolledUp] = useState(false);
   const autoScrollRef = useRef(true);
+
+  // Fetch the Markdown renderer while the run is still searching.
+  useEffect(() => preloadMarkdown(), []);
 
   const scrollToBottom = useCallback(() => {
     const el = containerRef.current;
@@ -296,20 +298,13 @@ export function ResearchStream({
     <div className="relative">
       <div
         ref={containerRef}
-        className="outline-none"
         aria-live={live ? "polite" : undefined}
         aria-atomic={live ? "false" : undefined}
         role="region"
         aria-label={label}
-        tabIndex={0}
       >
         <article className="prose prose-neutral dark:prose-invert max-w-none">
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm]}
-            components={markdownComponents}
-          >
-            {tokens}
-          </ReactMarkdown>
+          <LazyMarkdown components={markdownComponents}>{tokens}</LazyMarkdown>
           {isStreaming && (
             <span
               className="inline-block h-5 w-0.5 animate-typing-blink bg-foreground align-text-bottom motion-reduce:hidden"

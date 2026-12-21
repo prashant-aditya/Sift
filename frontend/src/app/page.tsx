@@ -1,9 +1,8 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { useRouter, useSearchParams } from "next/navigation";
+import { toast } from "sonner";
 import { Landing } from "@/components/landing/Landing";
 import { ResearchView } from "@/components/research/ResearchView";
 import { FollowUpInput } from "@/components/research/FollowUpInput";
@@ -18,6 +17,7 @@ import { readResearchDefaults } from "@/lib/preferences";
 import { cn } from "@/lib/utils";
 import type { ResearchDepth, Citation } from "@/types/research";
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
+import { LazyMarkdown } from "@/components/research/LazyMarkdown";
 
 interface CompletedTurn {
   id: string;
@@ -118,9 +118,7 @@ function PastTurnView({ turn }: { turn: CompletedTurn }) {
       <h2 className="font-serif text-xl font-normal leading-snug">{turn.query}</h2>
 
       <article aria-label={`Answer to: ${turn.query}`}>
-        <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-          {turn.answer}
-        </ReactMarkdown>
+        <LazyMarkdown components={components}>{turn.answer}</LazyMarkdown>
       </article>
 
       {turn.citations.length > 0 && (
@@ -182,6 +180,7 @@ export default function HomePage() {
   } = useResearch();
 
   const { isAuthenticated, isLoading: authLoading } = useAuth();
+  const router = useRouter();
   const { sources, isLoading: sourcesLoading } = useSources();
   const { saveSession, addTurnToSession } = useAnonymousSession();
 
@@ -215,6 +214,18 @@ export default function HomePage() {
       }
     }
   }, [isAuthenticated, isComplete, tokens, currentQuery, citations, saveSession, addTurnToSession]);
+
+  // Signed in: the backend saved the new session. Say so once per research
+  // (not after each follow-up), with a way to open it.
+  const announcedSessionRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isAuthenticated || !isComplete || !sessionId || pastTurns.length > 0) return;
+    if (announcedSessionRef.current === sessionId) return;
+    announcedSessionRef.current = sessionId;
+    toast.success("Saved to your library", {
+      action: { label: "Open", onClick: () => router.push(ROUTES.session(sessionId)) },
+    });
+  }, [isAuthenticated, isComplete, sessionId, pastTurns.length, router]);
 
   const handleSubmit = useCallback(
     (query: string, sources: string[], depth: ResearchDepth) => {

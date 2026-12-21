@@ -147,7 +147,7 @@ function TopicsInput({
   return (
     <div
       className={cn(
-        "flex min-h-10 flex-wrap items-center gap-1.5 rounded-xl border bg-surface-2 px-2 py-1.5 focus-within:border-ring",
+        "flex min-h-10 flex-wrap items-center gap-1.5 rounded-xl border bg-surface-2 px-2 py-1.5 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50",
         invalid && "border-destructive",
       )}
       onClick={() => inputRef.current?.focus()}

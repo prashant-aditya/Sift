@@ -52,6 +52,9 @@ export function TopEntities({ data }: Props) {
             layout="vertical"
             margin={{ top: 0, right: 8, left: 0, bottom: 0 }}
             barCategoryGap={8}
+            // Recharts makes the chart a tab stop (arrow keys move the tooltip); give it a real name.
+            title="Most mentioned entities"
+            desc="Use the up and down arrow keys to read each entity."
           >
             <XAxis type="number" hide allowDecimals={false} />
             <YAxis

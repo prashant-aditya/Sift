@@ -38,3 +38,9 @@ jobs:
 
       - name: Test
         run: npm test
+
+      - name: Performance benchmarks
+        # Token lag and the 1,000-session sidebar. Timings depend on the runner's
+        # speed, so this step reports a slow result without failing the build.
+        continue-on-error: true
+        run: npm run test:perf

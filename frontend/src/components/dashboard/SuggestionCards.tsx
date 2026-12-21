@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { ArrowRight, ExternalLink, Lightbulb, RefreshCw, RotateCcw, X } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -82,6 +82,25 @@ function SuggestionCard({
  */
 export function SuggestionCards() {
   const { status, suggestions, error, isRefreshing, reload, refresh, dismiss } = useSuggestions();
+  const listRef = useRef<HTMLUListElement>(null);
+  const checkNowRef = useRef<HTMLButtonElement>(null);
+  // Where the dismissed card was: its button disappears with it, so focus
+  // moves to the card that takes its place (or "Check now" when none are left).
+  const dismissedAt = useRef<number | null>(null);
+
+  const onDismiss = (id: string) => {
+    dismissedAt.current = suggestions.findIndex((s) => s.id === id);
+    void dismiss(id);
+  };
+
+  useEffect(() => {
+    const index = dismissedAt.current;
+    if (index === null) return;
+    dismissedAt.current = null;
+    const cards = listRef.current?.querySelectorAll<HTMLElement>(":scope > li") ?? [];
+    const card = cards[Math.min(index, cards.length - 1)];
+    (card?.querySelector<HTMLElement>("a, button") ?? checkNowRef.current)?.focus();
+  }, [suggestions]);
 
   // The bell links to #suggestions; this section appears after analytics load.
   useEffect(() => {
@@ -96,6 +115,7 @@ export function SuggestionCards() {
         meta="From your knowledge graph"
         action={
           <Button
+            ref={checkNowRef}
             variant="ghost"
             size="sm"
             onClick={() => void refresh()}
@@ -138,9 +158,9 @@ export function SuggestionCards() {
             description="Every Monday Sift looks through your knowledge graph for gaps, topics that may be out of date, comparisons you haven't made and your topics in the news."
           />
         ) : (
-          <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <ul ref={listRef} className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             {suggestions.map((s) => (
-              <SuggestionCard key={s.id} suggestion={s} onDismiss={(id) => void dismiss(id)} />
+              <SuggestionCard key={s.id} suggestion={s} onDismiss={onDismiss} />
             ))}
           </ul>
         )}

@@ -225,7 +225,7 @@ function KnowledgeGraphSvgRenderer({
         .attr("viewBox", `0 0 ${rect.width} ${rect.height}`)
         .attr(
           "aria-label",
-          `Knowledge graph with ${nodes.length} entities and ${links.length} relationships`,
+          `Knowledge graph with ${nodes.length} entities and ${links.length} relationships. Arrow keys move between entities.`,
         );
 
       const g = svg.append("g");
@@ -277,9 +277,16 @@ function KnowledgeGraphSvgRenderer({
         .attr("class", "stroke-background")
         .attr("stroke-width", 1)
         .attr("cursor", "pointer")
-        .attr("tabindex", 0)
         .attr("role", "button")
         .attr("aria-label", (d: SimNode) => entityLabel(d));
+
+      // Keyboard: the graph is one tab stop. Arrow keys move between entities,
+      // most mentioned first; Home and End jump to either end.
+      const keyOrder = [...nodes].sort((a, b) => b.mention_count - a.mention_count);
+      const keyIndex = new Map(keyOrder.map((n, i) => [n.id, i]));
+      const setTabStop = (id: string | undefined) =>
+        nodeLayer.attr("tabindex", (d: SimNode) => (d.id === id ? 0 : -1));
+      setTabStop(keyOrder[0]?.id);
 
       nodeLayer
         .append("title")
@@ -345,7 +352,34 @@ function KnowledgeGraphSvgRenderer({
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             onNodeClick(d);
+            return;
           }
+          const i = keyIndex.get(d.id) ?? 0;
+          const target =
+            event.key === "ArrowRight" || event.key === "ArrowDown"
+              ? i + 1
+              : event.key === "ArrowLeft" || event.key === "ArrowUp"
+                ? i - 1
+                : event.key === "Home"
+                  ? 0
+                  : event.key === "End"
+                    ? keyOrder.length - 1
+                    : null;
+          if (target === null) return;
+          event.preventDefault();
+          const next = keyOrder[(target + keyOrder.length) % keyOrder.length];
+          setTabStop(next.id);
+          nodeLayer.filter((n: SimNode) => n.id === next.id).node()?.focus();
+        })
+        // A focused entity shows its relationships, as hovering does.
+        .on("focus", (_: unknown, d: SimNode) => {
+          setTabStop(d.id);
+          onNodeHover(d.id);
+          updateHoverStyles(d.id);
+        })
+        .on("blur", () => {
+          onNodeHover(null);
+          updateHoverStyles(null);
         });
 
       const collide = d3
@@ -392,7 +426,7 @@ function KnowledgeGraphSvgRenderer({
 
       nodeLayer.call(drag);
 
-      simulation.on("tick", () => {
+      const draw = () => {
         // Note: link data uses object refs (SimNode).
         link
           .attr("x1", (d: SimLink) => (d.source as SimNode).x ?? 0)
@@ -419,7 +453,16 @@ function KnowledgeGraphSvgRenderer({
           .attr("cy", (d: SimNode) => d.y ?? 0);
 
         markGraphDrawn(containerRef.current);
-      });
+      };
+
+      // Dragging restarts the simulation, so this stays on with reduced motion too.
+      simulation.on("tick", draw);
+      if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+        // Reduced motion: work out the final layout first, then draw it once.
+        simulation.stop();
+        simulation.tick(Math.ceil(Math.log(simulation.alphaMin()) / Math.log(1 - simulation.alphaDecay())));
+        draw();
+      }
 
       updateHoverStyles(hoveredIdRef.current);
     }
@@ -653,6 +696,12 @@ function KnowledgeGraphCanvasRenderer({
         .alphaDecay(0.06);
 
       simulation.on("tick", scheduleDraw);
+      if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+        // Reduced motion: work out the final layout first, then draw it once.
+        simulation.stop();
+        simulation.tick(Math.ceil(Math.log(simulation.alphaMin()) / Math.log(1 - simulation.alphaDecay())));
+        scheduleDraw();
+      }
 
       const zoom = d3
         .zoom<HTMLCanvasElement, unknown>()
@@ -830,9 +879,13 @@ export function KnowledgeGraph({ sessionId }: KnowledgeGraphProps) {
     [typeCounts, hiddenTypes],
   );
 
+  // The selection only shapes the neighbourhood view. Elsewhere, selecting an
+  // entity must not make a new graph: that would restart the layout and drop
+  // keyboard focus from the selected node.
+  const neighbourhoodOf = view === "neighborhood" ? selectedEntityId : null;
   const filteredGraph = useMemo(() => {
     if (!graphData) return null;
-    const base = filterGraphForView(graphData, view, selectedEntityId);
+    const base = filterGraphForView(graphData, view, neighbourhoodOf);
 
     const keepNodes = base.nodes.filter(
       (n) => !hiddenTypes.has(n.type) && n.mention_count >= minMentions,
@@ -843,12 +896,28 @@ export function KnowledgeGraph({ sessionId }: KnowledgeGraphProps) {
     );
 
     return { nodes: keepNodes, edges: keepEdges };
-  }, [graphData, view, selectedEntityId, hiddenTypes, minMentions]);
+  }, [graphData, view, neighbourhoodOf, hiddenTypes, minMentions]);
+
+  // What opened the entity sheet. Base UI returns focus only to HTML
+  // elements, so a graph node (SVG) gets it back here when the sheet closes.
+  const detailOpenerRef = useRef<HTMLElement | SVGElement | null>(null);
 
   const handleNodeClick = useCallback((entity: Entity) => {
+    const active = document.activeElement;
+    detailOpenerRef.current =
+      active instanceof HTMLElement || active instanceof SVGElement ? active : null;
     setSelectedEntityId(entity.id);
     setSelectedEntity(entity);
     setDetailOpen(true);
+  }, []);
+
+  const handleDetailClosed = useCallback(() => {
+    const opener = detailOpenerRef.current;
+    detailOpenerRef.current = null;
+    if (!opener?.isConnected) return;
+    // Base UI handles HTML openers; step in for SVG ones, or when focus was lost.
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (opener instanceof SVGElement || lost) opener.focus();
   }, []);
 
   const handleNodeHover = useCallback((id: string | null) => {
@@ -1128,13 +1197,14 @@ export function KnowledgeGraph({ sessionId }: KnowledgeGraphProps) {
         onOpenChange={setDetailOpen}
         graph={graphData}
         onSelectRelatedEntity={handleSelectRelatedEntity}
+        onClosed={handleDetailClosed}
       />
     </div>
   );
 }
 
 /** The graph's entities as a sortable-by-mentions table (keyboard and screen-reader friendly). */
-function EntityTable({ nodes, onOpen }: { nodes: Entity[]; onOpen: (entity: Entity) => void }) {
+export function EntityTable({ nodes, onOpen }: { nodes: Entity[]; onOpen: (entity: Entity) => void }) {
   const rows = [...nodes].sort((a, b) => b.mention_count - a.mention_count);
   return (
     <div className="overflow-x-auto rounded-[16px] border border-border bg-card">
@@ -1159,7 +1229,7 @@ function EntityTable({ nodes, onOpen }: { nodes: Entity[]; onOpen: (entity: Enti
                     type="button"
                     onClick={() => onOpen(n)}
                     className="text-left font-medium text-foreground hover:text-orchid"
-                    aria-label={`Entity ${n.name}, ${n.type}`}
+                    aria-label={entityLabel(n)}
                   >
                     {n.name}
                   </button>

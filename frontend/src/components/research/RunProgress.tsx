@@ -130,14 +130,17 @@ export function RunProgress({ phase, sourceStatuses, subQueries, isStreaming, ha
       className="rounded-[16px] border border-border bg-card px-5 py-[18px]"
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        {done ? (
-          <p role="status" className="flex items-center gap-2 text-sm font-medium text-success">
-            <CircleCheck className="size-4" aria-hidden="true" />
-            Answer ready
-          </p>
-        ) : (
-          <PhaseIndicator phase={phase} />
-        )}
+        {/* One live region for the whole run: each phase, then "Answer ready". */}
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {done ? (
+            <p className="flex items-center gap-2 text-sm font-medium text-success">
+              <CircleCheck className="size-4" aria-hidden="true" />
+              Answer ready
+            </p>
+          ) : (
+            <PhaseIndicator phase={phase} announce={false} />
+          )}
+        </div>
         <span className="ml-auto font-mono text-[11px] text-muted-foreground">
           {total > 0 && `${settled} / ${total} sources · `}
           {elapsed}
