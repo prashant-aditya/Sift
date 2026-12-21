@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { BarChart3, ChartColumn, RotateCcw } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { isEmptyAnalytics, type AnalyticsResponse } from "@/lib/analytics";
@@ -106,9 +106,9 @@ export default function DashboardPage() {
           title="No research yet"
           description="Your charts fill in as you research: activity, source speed, cache hits and the entities you meet most."
           action={
-            <Button nativeButton={false} render={<Link href={ROUTES.home} />}>
+            <Link href={ROUTES.home} className={buttonVariants()}>
               Start researching
-            </Button>
+            </Link>
           }
         />
       </Shell>

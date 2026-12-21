@@ -88,6 +88,10 @@ const PENDING: ReadonlySet<SourceSearchStatus> = new Set([
 ]);
 
 /** Settle every source that never reported, so no pill spins forever. */
+/** Shown when the stream ends without an answer or an error from the server. */
+export const CONNECTION_LOST_MESSAGE =
+  "Lost the connection to the research server before the answer finished. Please try again.";
+
 export function settlePendingSources(
   statuses: SourceStatus[],
   status: "cached" | "skipped",
@@ -142,6 +146,9 @@ export function useResearch(): UseResearchReturn {
   const [error, setError] = useState<string | null>(null);
 
   const tokensRef = useRef("");
+  // Set when the run ends with "complete" or "error"; a stream that closes
+  // before either lost its connection (or the server stopped mid-run).
+  const endedRef = useRef(false);
 
   const handleEvent = useCallback((event: { event: string; data: string }) => {
       const { event: eventType, data: raw } = event;
@@ -205,6 +212,7 @@ export function useResearch(): UseResearchReturn {
 
         case "complete": {
           const payload = parseEventData<CompleteEventData>(raw);
+          endedRef.current = true;
           setPhase("complete");
         setSourceStatuses((prev) => settlePendingSources(prev, "skipped"));
           setCitations(payload.citations);
@@ -218,9 +226,10 @@ export function useResearch(): UseResearchReturn {
 
         case "error": {
           const payload = parseEventData<ErrorEventData>(raw);
+          endedRef.current = true;
           setPhase("error");
-        setSourceStatuses((prev) => settlePendingSources(prev, "skipped"));
-          setError(payload.message);
+          setSourceStatuses((prev) => settlePendingSources(prev, "skipped"));
+          setError(payload.message || CONNECTION_LOST_MESSAGE);
           break;
         }
 
@@ -263,7 +272,13 @@ export function useResearch(): UseResearchReturn {
     onEvent: handleEvent,
     // Keep a phase the request already set (Deep research starts at "planning").
     onOpen: () => setPhase((p) => (p === "idle" ? "decomposing" : p)),
-    onClose: () => {},
+    onClose: () => {
+      if (endedRef.current) return;
+      endedRef.current = true;
+      setPhase("error");
+      setSourceStatuses((prev) => settlePendingSources(prev, "skipped"));
+      setError(CONNECTION_LOST_MESSAGE);
+    },
   });
 
   const resetState = useCallback(() => {
@@ -277,6 +292,7 @@ export function useResearch(): UseResearchReturn {
     setAgentSummary(null);
     setSubQueries([]);
     setError(null);
+    endedRef.current = false;
     tokensRef.current = "";
     agentModeRef.current = false;
   }, []);
@@ -308,6 +324,7 @@ export function useResearch(): UseResearchReturn {
       setAgentSummary(null);
       setSubQueries([]);
       setError(null);
+      endedRef.current = false;
       tokensRef.current = "";
       agentModeRef.current = false;
       setPhase(depth === "deep" ? "planning" : "decomposing");

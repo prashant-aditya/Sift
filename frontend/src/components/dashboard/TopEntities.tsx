@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { CHART_FIRST_SIZE } from "./format";
 import { Bar, BarChart, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { AnalyticsResponse } from "@/lib/analytics";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
@@ -45,7 +46,7 @@ export function TopEntities({ data }: Props) {
   return (
     <figure className="m-0">
       <div className="w-full" style={{ height: rows.length * ROW_HEIGHT + 8 }}>
-        <ResponsiveContainer width="100%" height="100%">
+        <ResponsiveContainer width="100%" height="100%" initialDimension={CHART_FIRST_SIZE}>
           <BarChart
             data={rows}
             layout="vertical"

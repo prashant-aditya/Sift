@@ -26,3 +26,10 @@ export function activityPeak(data: AnalyticsResponse["research_by_week"]): strin
   const peak = data.reduce((best, d) => (d.queries > best.queries ? d : best), data[0]);
   return `Peak ${peak.queries} · ${formatWeekLabel(peak.week)}`;
 }
+
+/**
+ * Recharts' ResponsiveContainer starts at -1 x -1 until it measures its box,
+ * and warns on every render until then. Charts here always sit in a sized
+ * box, so a 1 x 1 start is replaced on the first measurement.
+ */
+export const CHART_FIRST_SIZE = { width: 1, height: 1 } as const;

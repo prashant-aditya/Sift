@@ -36,6 +36,8 @@ export default function RootLayout({
     <html
       lang="en"
       suppressHydrationWarning
+      // globals.css scrolls smoothly; this lets Next jump instantly on route changes.
+      data-scroll-behavior="smooth"
       className={`${inter.variable} ${playfair.variable} ${jetbrainsMono.variable}`}
     >
       <body className="antialiased">

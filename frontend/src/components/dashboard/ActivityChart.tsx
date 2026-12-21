@@ -3,7 +3,7 @@
 import * as React from "react";
 import type { AnalyticsResponse } from "@/lib/analytics";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
-import { formatWeekLabel } from "./format";
+import { CHART_FIRST_SIZE, formatWeekLabel } from "./format";
 
 import {
   Area,
@@ -29,7 +29,7 @@ export function ActivityChart({ data }: Props) {
   return (
     <figure className="m-0">
       <div className="h-56 w-full">
-        <ResponsiveContainer width="100%" height="100%">
+        <ResponsiveContainer width="100%" height="100%" initialDimension={CHART_FIRST_SIZE}>
           <AreaChart data={data} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
             <defs>
               <linearGradient id="activity-fill" x1="0" y1="0" x2="0" y2="1">
