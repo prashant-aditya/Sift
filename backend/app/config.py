@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     llm_provider: str = "google"
 
     # Default to a Gemini model when using GOOGLE_API_KEY.
-    llm_model: str = "gemini-2.5-flash"
+    llm_model: str = "gemini-3.1-flash-lite"
 
     # NVIDIA hosted endpoint base URL (OpenAI-compatible).
     nvidia_base_url: str = "https://integrate.api.nvidia.com"
