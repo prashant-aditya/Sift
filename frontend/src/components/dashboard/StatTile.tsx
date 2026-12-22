@@ -33,6 +33,7 @@ export function StatTile({
   const up = hasDelta && delta >= 0;
   return (
     <div
+      data-spotlight
       className={cn(
         "flex min-w-0 flex-col gap-2.5 rounded-card border bg-card px-5 py-[18px]",
         className,
@@ -86,6 +87,7 @@ export function DashboardCard({
   return (
     <section
       aria-labelledby={id}
+      data-spotlight
       className={cn("min-w-0 rounded-card border bg-card p-5", className)}
     >
       <div className="mb-3.5 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">

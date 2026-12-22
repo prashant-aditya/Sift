@@ -1059,7 +1059,7 @@ The frontend is developed independently from the backend. Where the backend isn'
 - [x] Agent reasoning panel shows real-time thinking (togglable)
 - [x] Agent trace timeline explorable post-research
 - [x] Proactive suggestion cards actionable on dashboard
-- [x] Lighthouse Performance ≥ 90 — on desktop, every page scores 97–100; Lighthouse's simulated phone on slow 4G scores 73–97 (home 81), see `frontend/docs/performance.md`
+- [x] Lighthouse Performance ≥ 90 — on desktop, every page scores 94–99; Lighthouse's simulated phone on slow 4G scores 69–85 (home 80), see `frontend/docs/performance.md`
 - [x] Zero critical a11y violations
 - [x] All pages keyboard navigable
 - [x] Screenshots and documentation complete

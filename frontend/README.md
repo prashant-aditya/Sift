@@ -127,6 +127,7 @@ Add `--build-arg NEXT_PUBLIC_USE_MOCK=true` for a demo image that needs no backe
 |---|---|---|
 | `/` | Landing with the research composer, then the answer view while a question runs | No |
 | `/session/[id]` | A saved session: every turn, its evidence, follow-up questions, share, export, agent trace | Yes, or a share link (`?share=<token>`) |
+| `/agents` | The four research agents: what each one does, which ones a kind of question starts, and a button to try one | No |
 | `/library` | All sessions with search, sort and filters | Yes |
 | `/knowledge` | Knowledge graph (d3) with filters, a list view and the entity inspector | Yes |
 | `/dashboard` | Stats, suggested research, activity, source health, top entities | Yes |
@@ -134,7 +135,7 @@ Add `--build-arg NEXT_PUBLIC_USE_MOCK=true` for a demo image that needs no backe
 | `/settings/schedules` | Scheduled research | Yes |
 | `/auth/login`, `/auth/signup`, `/auth/callback` | Supabase sign-in | No |
 
-`src/proxy.ts` (Next.js 16's name for middleware) redirects signed-out visitors from the protected routes to `/auth/login?redirect=<path>`.
+`src/proxy.ts` (Next.js 16's name for middleware) redirects signed-out visitors from the protected routes to `/auth/login?redirect=<path>`. After sign-in, `lib/safe-redirect.ts` only follows paths on this site.
 
 ### Folders
 
@@ -144,9 +145,10 @@ src/
   components/
     layout/       AppShell, AppRail (signed-in sidebar), Header (signed out), MobileNav, SessionSidebar
     landing/      Landing page
+    cosmic/       CosmicBackground (the moving starfield; sky.ts is its canvas engine), Planet
     research/     ResearchComposer, ResearchView, ResearchStream, RunProgress, PhaseIndicator,
                   EvidencePanel, CitationCard, SourceToggle, FollowUpInput, Markdown (lazy-loaded)
-    agent/        AgentThinking (live reasoning panel), AgentTrace and AgentTraceSheet
+    agent/        AgentThinking (live reasoning panel), AgentTrace and AgentTraceSheet, AgentTeam (/agents)
     knowledge/    KnowledgeGraph (SVG up to 100 nodes, canvas above), EntityDetail, GraphControls, GraphLegend
     dashboard/    StatTile, SuggestionCards, ActivityChart, SourcePerformance, TopEntities, RecentSessions
     auth/         AuthLayout, LoginForm, SignupForm, SignInToSave, UserMenu
@@ -223,7 +225,9 @@ The look follows `docs/design/Sift_UI_Design_Specification.md` and the design bo
 - **Type:** Playfair Display for headings (`font-serif`), Inter for body text (`font-sans`), JetBrains Mono for technical labels such as sources, timings and counts (`font-mono`, `.meta-label`). They're loaded once in `src/app/layout.tsx` with `next/font`. Numbers use lining figures.
 - **Shape:** 12 px base radius (`--radius`), `rounded-card` (16 px) and `rounded-panel` (20 px). `.glass-panel` is the translucent card used for the composer, run progress and side panels. Spacing follows Tailwind's 4 px scale.
 - **Components:** shadcn components on Base UI in `src/components/ui`. Icons are lucide. Toasts use sonner.
-- **Motion:** CSS only (`tw-animate-css`). Every animation is under `motion-safe:` or switched off with `motion-reduce:`. With reduced motion, the knowledge graph places its nodes before the first paint instead of animating them.
+- **Background:** a canvas starfield behind every page (`components/cosmic`). It drifts, and it follows the pointer and the scroll position at three depths. It draws at about 30 frames a second when idle, stops while the tab is hidden, and shows one still frame with reduced motion. Working pages (`useQuietSky`) get a dimmer version, so text stays easy to read.
+- **Pointer:** every enabled control shows the hand cursor. Cards marked `data-spotlight` light up under the pointer, `.hover-lift` raises a card, and buttons glow on hover and sink on press.
+- **Motion:** CSS (`tw-animate-css` and scroll-driven `.reveal`), plus the canvas above. Every animation is under `motion-safe:` or switched off with `motion-reduce:`. With reduced motion, the knowledge graph places its nodes before the first paint instead of animating them.
 - **Only real numbers:** the dashboard and landing show measured values or product facts (6 sources, 3 depths, 3 export formats). There are no invented statistics.
 
 ## Testing
@@ -240,7 +244,8 @@ Browser specs worth knowing:
 - `a11y.spec.ts`: axe-core on every page, in both themes, with the colour-contrast rule on. It fails on any critical or serious violation and prints any minor ones.
 - `keyboard.spec.ts`: every main flow by keyboard only, including focus traps and focus return for dialogs and sheets.
 - `reduced-motion.spec.ts`: no running animations when the browser asks for reduced motion.
-- `layout.spec.ts`: 9 pages at 390, 768, 1280 and 1440 px, checking for sideways scrolling, overlapping controls and clipped text.
+- `cosmic.spec.ts`: the background moves, follows the pointer, and holds still with reduced motion; the pointer cursor on every control.
+- `layout.spec.ts`: 10 pages at 390, 768, 1280 and 1440 px, checking for sideways scrolling, overlapping controls and clipped text.
 - `performance.spec.ts`: no d3 or Recharts on pages that don't use them, the dashboard's load time, and JavaScript budgets with `E2E_PROD=1`.
 - `screenshots.spec.ts`: writes `docs/screenshots/`. It only runs with `SCREENSHOTS=1`.
 - `console-clean.spec.ts`: no console errors or warnings on any page.
@@ -282,7 +287,7 @@ The tokens are JWTs the backend accepts (signed with its `SUPABASE_JWT_SECRET`, 
 
 Measured against a production build with mock data; the details and method are in [docs/performance.md](docs/performance.md).
 
-- Lighthouse Performance on the home page: 99 on desktop and about 81 on a simulated mid-range phone on slow 4G.
+- Lighthouse Performance on the home page: 98 on desktop and about 80 on a simulated mid-range phone on slow 4G.
 - First Contentful Paint is 0.3 s on desktop and 1.1 s on the phone.
 - A 200-node graph draws its first frame about 120 ms after the data arrives.
 - The markdown renderer, d3 and Recharts load only on the pages that use them.

@@ -10,6 +10,7 @@ import { addSessionCookie } from "./helpers";
 const WIDTHS = [390, 768, 1280, 1440];
 const PAGES = [
   "/",
+  "/agents",
   "/library",
   "/knowledge",
   "/dashboard",

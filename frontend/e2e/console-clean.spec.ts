@@ -8,7 +8,7 @@ import { addSessionCookie, signApiRequests } from "./helpers";
  * Runs in mock mode and, with `E2E_BASE_URL` + `E2E_API_TOKEN`, live.
  */
 
-const PAGES = ["/", "/library", "/knowledge", "/dashboard", "/settings", "/settings/schedules"];
+const PAGES = ["/", "/agents", "/library", "/knowledge", "/dashboard", "/settings", "/settings/schedules"];
 
 // Network failures belong to other specs (and to mock mode's unreachable API).
 const IGNORED = [/Failed to load resource/i, /net::ERR_/i, /Download the React DevTools/i];
@@ -49,7 +49,7 @@ test("client-side navigation and theme changes stay quiet", async ({ page }) => 
   test.setTimeout(180_000);
   const problems = watchConsole(page);
   await page.goto("/");
-  for (const path of ["/library", "/knowledge", "/dashboard", "/settings", "/"]) {
+  for (const path of ["/agents", "/library", "/knowledge", "/dashboard", "/settings", "/"]) {
     await page.locator(`a[href="${path}"]:visible`).first().click();
     await expect(page).toHaveURL((url) => url.pathname === path);
     await page.waitForLoadState("networkidle");

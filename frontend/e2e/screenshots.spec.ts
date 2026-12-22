@@ -120,6 +120,12 @@ for (const theme of THEMES) {
       });
     });
 
+    test("AI agents", async ({ page }) => {
+      await page.goto("/agents");
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await shoot(page, "10-agents", theme);
+    });
+
     test("sign in and sign up", async ({ page }) => {
       await page.goto("/auth/login");
       await expect(page.getByLabel("Email")).toBeVisible();

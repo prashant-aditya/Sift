@@ -1,6 +1,6 @@
 # Frontend performance (Day 28)
 
-Measured on 22 Dec 2026 against a production build (`next build` and `next start`) with mock data, so backend speed isn't part of these numbers. All Lighthouse runs use Lighthouse 12.8 in headless Chrome, in two modes:
+Measured on 22 Dec 2026, after the moving background was added, against a production build (`next build` and `next start`) with mock data, so backend speed isn't part of these numbers. All Lighthouse runs use Lighthouse 12.8 in headless Chrome, in two modes:
 
 - **Desktop:** the `--preset=desktop` setting.
 - **Phone:** Lighthouse's default, which simulates a mid-range phone on slow 4G (150 ms round trip, 1.6 Mbit/s, CPU slowed 4×).
@@ -10,13 +10,13 @@ Measured on 22 Dec 2026 against a production build (`next build` and `next start
 | Metric | Target | Desktop | Phone (simulated) | Met |
 |---|---|---|---|---|
 | First Contentful Paint | under 1.5 s | 0.3 s | 1.1 s | Yes |
-| Largest Contentful Paint | under 2.5 s | 0.9 s | 4.6–5.2 s | Desktop only |
-| Time to Interactive | under 3.5 s | 0.9 s | 4.8–5.2 s | Desktop only |
+| Largest Contentful Paint | under 2.5 s | 1.0 s | 5.0 s | Desktop only |
+| Time to Interactive | under 3.5 s | 1.0 s | 5.0 s | Desktop only |
 | Token rendering lag | under 50 ms after the SSE event | median 17.6 ms, p95 27.6 ms | — | Yes |
 | Knowledge graph, 200 nodes | under 1 s to render | first frame 123 ms after the data | — | Yes |
 | Dashboard load | under 2 s | charts on screen 0.6–1.1 s after navigation | 6.7 s LCP | Desktop only |
-| Initial JS, gzipped | under 200 KB | 339 KB on the home page | same | **No** |
-| Lighthouse Performance, home | 90 or more | 99 | 79–83 (median 81) | Desktop only |
+| Initial JS, gzipped | under 200 KB | 342 KB on the home page | same | **No** |
+| Lighthouse Performance, home | 90 or more | 94–98 (median 98) | 79–80 (median 80) | Desktop only |
 
 Notes on the rows:
 
@@ -29,18 +29,23 @@ Notes on the rows:
 
 | Page | Desktop | Phone | Accessibility | Best practices | Initial JS (gzipped) |
 |---|---|---|---|---|---|
-| `/` | 99 | 81 | 100 | 100 | 339 KB |
-| `/auth/login` | 99 | 82 | 100 | 100 | 380 KB |
-| `/library` | 99 | 86 | 100 | 100 | 320 KB |
-| `/dashboard` | 98 | 73 | 100 | 100 | 314 KB, plus the charts once the page renders |
-| `/knowledge` | 99 | 84 | 100 | 96¹ | 307 KB, plus the graph once the page renders |
-| `/settings` | 99 | 85 | 100 | 100 | 310 KB |
-| `/settings/schedules` | 100 | 97 | 100 | 100 | 387 KB |
-| `/session/[id]` | 97 | 75 | 100 | 100 | 350 KB |
+| `/` | 98 | 80 | 100 | 100 | 342 KB |
+| `/agents` | 99 | 81 | 100 | 100 | 313 KB |
+| `/auth/login` | 98 | 75 | 100 | 100 | 382 KB |
+| `/library` | 99 | 85 | 100 | 100 | 322 KB |
+| `/dashboard` | 94 | 75 | 100 | 100 | 316 KB, plus the charts once the page renders |
+| `/knowledge` | 98 | 77 | 100 | 96¹ | 309 KB, plus the graph once the page renders |
+| `/settings` | 99 | 81 | 100 | 100 | 312 KB |
+| `/settings/schedules` | 98 | 78 | 100 | 100 | 389 KB |
+| `/session/[id]` | 97 | 69 | 100 | 100 | 350 KB² |
 
 ¹ The graph's 11 px node labels fail Lighthouse's "legible font sizes" check on phones. Desktop scores 100.
 
-**Initial JS** is the set of scripts a page's HTML loads, compressed with gzip, without the legacy `noModule` polyfills (modern browsers skip them) and without links prefetched later. The phone scores vary by 2–4 points between runs; the table shows one run per page. The signed-in pages were measured with the test sign-in cookie, and `/session/[id]` on the mock session `s-001`.
+² Measured before the background was added; the other sizes are from `e2e/performance.spec.ts` with it.
+
+**The moving background** adds 2–3 KB up front (the drawing code loads after the page). With motion turned off, the session page's phone score went from a median of 67 to 70, about the same as the spread between runs.
+
+**Initial JS** is the set of scripts a page's HTML loads, compressed with gzip, without the legacy `noModule` polyfills (modern browsers skip them) and without links prefetched later. Phone scores vary between runs, by up to 8 points on the session page. The table shows the median of three runs for `/`, and on the phone for `/settings/schedules` and `/session/[id]`; the rest are one run. The signed-in pages were measured with the test sign-in cookie, and `/session/[id]` on the mock session `s-001`.
 
 ## Why the phone numbers and the 200 KB target aren't met
 

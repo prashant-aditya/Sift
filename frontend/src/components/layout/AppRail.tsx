@@ -24,7 +24,7 @@ import type { Session } from "@/types/session";
 interface NavItem {
   label: string;
   icon: LucideIcon;
-  href: string | null;
+  href: string;
   /** Extra paths that count as this item being the current page. */
   match?: (path: string) => boolean;
 }
@@ -35,31 +35,16 @@ const NAV: NavItem[] = [
   { label: "Library", icon: Library, href: ROUTES.library },
   { label: "Dashboard", icon: LayoutDashboard, href: ROUTES.dashboard },
   { label: "Scheduled Research", icon: CalendarClock, href: ROUTES.schedules },
-  // Agents ship in a later milestone (M5–M7); shown so the product's
-  // direction is visible, but not clickable.
-  { label: "AI Agents", icon: Bot, href: null },
+  { label: "AI Agents", icon: Bot, href: ROUTES.agents },
 ];
 
 function isCurrent(item: NavItem, path: string) {
-  if (!item.href) return false;
   if (item.match) return item.match(path);
   return path === item.href || path.startsWith(`${item.href}/`);
 }
 
 function RailLink({ item, path, onNavigate }: { item: NavItem; path: string; onNavigate?: () => void }) {
   const Icon = item.icon;
-  const base = "flex h-9 items-center gap-2.5 rounded-[10px] px-2.5 text-[13px] font-medium transition-colors";
-  if (!item.href) {
-    return (
-      <span aria-disabled="true" className={cn(base, "cursor-default text-muted-foreground/80")}>
-        <Icon className="size-4 shrink-0 opacity-70" aria-hidden="true" />
-        {item.label}
-        <span className="ml-auto rounded-full bg-raised px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
-          Soon
-        </span>
-      </span>
-    );
-  }
   const current = isCurrent(item, path);
   return (
     <Link
@@ -67,13 +52,16 @@ function RailLink({ item, path, onNavigate }: { item: NavItem; path: string; onN
       onClick={onNavigate}
       aria-current={current ? "page" : undefined}
       className={cn(
-        base,
+        "group/rail flex h-9 items-center gap-2.5 rounded-[10px] px-2.5 text-[13px] font-medium transition-colors",
         current
           ? "bg-card text-foreground shadow-[inset_0_0_0_1px_var(--border)]"
           : "text-muted-foreground hover:bg-card/60 hover:text-foreground",
       )}
     >
-      <Icon className={cn("size-4 shrink-0", current ? "text-orchid" : "")} aria-hidden="true" />
+      <Icon
+        className={cn("size-4 shrink-0 transition-colors", current ? "text-orchid" : "group-hover/rail:text-orchid")}
+        aria-hidden="true"
+      />
       {item.label}
     </Link>
   );

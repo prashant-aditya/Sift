@@ -24,6 +24,7 @@ function SuggestionCard({
   return (
     <li
       aria-labelledby={titleId}
+      data-spotlight
       className="flex min-w-0 flex-col gap-2.5 rounded-[14px] border bg-surface-2 p-4"
       data-suggestion-type={suggestion.type}
     >

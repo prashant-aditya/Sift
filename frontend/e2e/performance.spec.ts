@@ -54,6 +54,7 @@ function watchLibraries(page: Page): () => Promise<Set<Library>> {
 
 const PAGES: { path: string; ready: (page: Page) => Promise<void>; uses: Library[] }[] = [
   { path: "/", ready: (p) => expect(p.locator("#hero-title")).toBeVisible(), uses: [] },
+  { path: "/agents", ready: (p) => expect(p.getByRole("heading", { level: 1 })).toBeVisible(), uses: [] },
   { path: "/library", ready: (p) => expect(p.getByRole("heading", { level: 1 })).toBeVisible(), uses: [] },
   { path: "/settings", ready: (p) => expect(p.getByRole("heading", { level: 1 })).toBeVisible(), uses: [] },
   { path: "/auth/login", ready: (p) => expect(p.getByLabel("Email")).toBeVisible(), uses: [] },
@@ -112,6 +113,7 @@ test.describe("heavy libraries", () => {
  */
 const BUDGET_KB: Record<string, number> = {
   "/": 350,
+  "/agents": 320,
   "/auth/login": 390,
   "/library": 330,
   "/settings": 320,

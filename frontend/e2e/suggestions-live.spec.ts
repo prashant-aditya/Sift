@@ -98,6 +98,8 @@ test("Research now runs a suggestion, saves it and rings the bell", async ({ pag
   await page.getByRole("button", { name: /^Notifications/ }).click();
   await page.getByRole("menuitem", { name: new RegExp(`Suggested research is ready: ${escape(suggestion.title)}`) }).click();
   await expect(page).toHaveURL(new RegExp(`/session/${executed!.session_id}`));
+  // Leaving before it has loaded would cancel the request and look like a failure.
+  await expect(page.getByRole("heading", { level: 1, name: suggestion.title })).toBeVisible();
 
   // It no longer appears among the suggestions.
   await page.goto("/dashboard");

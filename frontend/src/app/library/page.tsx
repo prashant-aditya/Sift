@@ -155,7 +155,7 @@ export default function LibraryPage() {
 
       <section aria-label="Library at a glance" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {stats.map((s) => (
-          <div key={s.label} className="rounded-[16px] border border-border bg-card px-5 py-4">
+          <div key={s.label} data-spotlight className="rounded-[16px] border border-border bg-card px-5 py-4">
             <p className="font-serif text-4xl leading-none">{isLoading ? "–" : s.n}</p>
             <p className="mt-2 text-[13px] text-muted-foreground">{s.label}</p>
           </div>
@@ -170,7 +170,8 @@ export default function LibraryPage() {
               <Link
                 key={s.id}
                 href={ROUTES.session(s.id)}
-                className="flex flex-col gap-2.5 rounded-[16px] border border-border bg-card px-5 py-4 transition-colors hover:border-muted-foreground/40"
+                data-spotlight
+                className="hover-lift flex flex-col gap-2.5 rounded-[16px] border border-border bg-card px-5 py-4 hover:border-muted-foreground/40"
               >
                 <span className="meta-label !text-[10px]">
                   {isScheduled(s)

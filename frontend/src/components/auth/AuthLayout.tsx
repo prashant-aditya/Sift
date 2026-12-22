@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { LucideIcon } from "lucide-react";
 import { CircleCheck } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
+import { Planet } from "@/components/cosmic/Planet";
 import { Wordmark } from "@/components/shared/Wordmark";
 import { cn } from "@/lib/utils";
 
@@ -17,15 +18,12 @@ const POINTS = [
  */
 export function AuthLayout({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-full flex-wrap bg-background">
+    <div className="flex min-h-full flex-wrap">
       <section
         aria-label="About Sift"
         className="relative hidden flex-[1_1_520px] flex-col overflow-hidden border-r px-14 py-10 lg:flex"
       >
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-[300px] -bottom-[160px] hidden size-[700px] rounded-full bg-[radial-gradient(circle_at_60%_40%,#121218_0%,#050507_62%)] shadow-[inset_30px_0_70px_-22px_rgba(196,167,255,0.45),-40px_0_140px_-50px_rgba(139,92,246,0.4)] dark:block"
-        />
+        <Planet className="-right-[300px] -bottom-[160px] size-[700px]" />
         <Link href="/" aria-label="Sift home" className="relative self-start rounded-md">
           <Wordmark size={28} />
         </Link>
@@ -33,7 +31,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
           <p className="font-serif text-[64px] leading-[0.98] tracking-[-0.02em]">
             Knowledge,
             <br />
-            <span className="bg-gradient-to-r from-[#5b21b6] via-[#7c3aed] to-[#8b5cf6] bg-clip-text pr-[0.06em] italic text-transparent dark:from-[#ede4ff] dark:via-[#c4a7ff] dark:to-[#8b5cf6]">
+            <span className="text-shimmer bg-gradient-to-r from-[#5b21b6] via-[#7c3aed] to-[#8b5cf6] bg-clip-text pr-[0.06em] italic text-transparent dark:from-[#ede4ff] dark:via-[#c4a7ff] dark:to-[#8b5cf6]">
               connected.
             </span>
           </p>

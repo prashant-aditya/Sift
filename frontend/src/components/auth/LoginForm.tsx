@@ -8,6 +8,7 @@ import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircle, Github, Loader2, Lock, Mail } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { safeRedirect } from "@/lib/safe-redirect";
 import {
   AuthCard,
   AuthDivider,
@@ -27,7 +28,7 @@ type LoginValues = z.infer<typeof loginSchema>;
 export function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectTo = searchParams.get("redirect") || "/";
+  const redirectTo = safeRedirect(searchParams.get("redirect"));
   const { signIn, signInWithGitHub } = useAuth();
   const [serverError, setServerError] = useState<string | null>(null);
   const [isGitHubLoading, setIsGitHubLoading] = useState(false);

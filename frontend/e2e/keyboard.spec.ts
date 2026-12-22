@@ -53,8 +53,14 @@ async function expectVisibleFocus(page: Page) {
 async function expectFocusTrapped(page: Page, container: Locator, times = 12) {
   for (let i = 0; i < times; i++) {
     await page.keyboard.press(i % 3 === 2 ? "Shift+Tab" : "Tab");
-    const inside = await container.evaluate((el) => el.contains(document.activeElement));
-    expect(inside, `focus left the dialog after ${i + 1} key presses`).toBe(true);
+    // At either end, focus touches an invisible guard before it wraps around;
+    // Firefox shows that moment, so allow it to settle.
+    await expect
+      .poll(() => container.evaluate((el) => el.contains(document.activeElement)), {
+        message: `focus left the dialog after ${i + 1} key presses`,
+        timeout: 1_000,
+      })
+      .toBe(true);
   }
 }
 

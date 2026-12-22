@@ -9,12 +9,20 @@ import { addSessionCookie, runResearch, waitForAnswer } from "./helpers";
  */
 test.skip(!!process.env.E2E_BASE_URL, "uses the mock data");
 
+// Reduced motion: every section is in place without scrolling to it.
+test.use({ contextOptions: { reducedMotion: "reduce" } });
+
 type Theme = "light" | "dark";
 
 const PAGES: { name: string; path: string; signedIn?: boolean; ready: (page: Page) => Promise<void> }[] = [
   { name: "home", path: "/", ready: (p) => expect(p.locator("#hero-title")).toBeVisible() },
   { name: "sign in", path: "/auth/login", ready: (p) => expect(p.getByLabel("Email")).toBeVisible() },
   { name: "sign up", path: "/auth/signup", ready: (p) => expect(p.getByLabel("Email")).toBeVisible() },
+  {
+    name: "AI agents",
+    path: "/agents",
+    ready: (p) => expect(p.getByRole("heading", { level: 1 })).toBeVisible(),
+  },
   {
     name: "library",
     path: "/library",
@@ -59,6 +67,12 @@ async function useTheme(page: Page, theme: Theme) {
 
 /** Critical and serious violations, readable in the failure message. */
 async function audit(page: Page) {
+  // axe can't measure contrast over a canvas or a card's hover light, and would
+  // skip that text. Without them it checks the text on the real page colours.
+  await page.addStyleTag({
+    content:
+      "[data-cosmic] canvas { display: none !important } [data-spotlight]::before, [data-spotlight]::after { content: none !important }",
+  });
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
     .analyze();
