@@ -68,7 +68,8 @@ describe("session mapping", () => {
           query: "Which is easier to run?",
           answer: "RabbitMQ [1]",
           citations: [citation(1, "reddit")],
-          metrics: {},
+          metrics: { agent_mode: true },
+          has_trace: true,
           created_at: base.updated_at,
           updated_at: base.updated_at,
         },
@@ -84,6 +85,9 @@ describe("session mapping", () => {
       answer: "RabbitMQ [1]",
       citations: [citation(1, "reddit")],
       created_at: base.updated_at,
+      has_trace: true,
     });
+    // Answers without a saved agent trace (or from older backends).
+    expect(detail.turns[0].has_trace).toBe(false);
   });
 });

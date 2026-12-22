@@ -69,6 +69,7 @@ function CitationBadge({
         onClick={handleActivate}
         className={badgeClasses}
         aria-label={label}
+        data-citation-id={id}
       >
         {id}
       </button>
@@ -82,6 +83,7 @@ function CitationBadge({
           onClick={handleActivate}
           className={badgeClasses}
           aria-label={label}
+          data-citation-id={id}
         >
           {id}
         </TooltipTrigger>

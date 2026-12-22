@@ -22,6 +22,8 @@ export interface Turn {
   answer: string;
   citations: Citation[];
   created_at: string;
+  /** The research agents saved a trace for this answer (Deep research). */
+  has_trace?: boolean;
 }
 
 export interface SessionDetail extends Session {

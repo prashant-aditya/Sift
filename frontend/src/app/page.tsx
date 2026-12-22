@@ -144,6 +144,7 @@ export default function HomePage() {
     subQueries,
     agentEvents,
     agentSummary,
+    turnId,
     startResearch,
     startFollowUp,
     reset,
@@ -246,6 +247,8 @@ export default function HomePage() {
         subQueries={subQueries}
         agentEvents={agentEvents}
         agentSummary={agentSummary}
+        sessionId={sessionId}
+        turnId={turnId}
         isStreaming={isStreaming}
         error={error}
         onRetry={handleRetry}

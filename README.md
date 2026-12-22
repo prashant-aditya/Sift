@@ -900,7 +900,7 @@ The frontend is developed independently from the backend. Where the backend isn'
 
 **Goal:** After research completes, users can explore the full agent decision timeline.
 
-- [ ] Create `components/agent/AgentTrace.tsx`:
+- [x] Create `components/agent/AgentTrace.tsx`:
   - Timeline visualization of all agent iterations (post-research)
   - Fetches from `GET /api/v1/sessions/{id}/turns/{turn_id}/trace`
   - Each iteration shows: reasoning → action → result → confidence change
@@ -908,13 +908,15 @@ The frontend is developed independently from the backend. Where the backend isn'
   - Expandable details for each step (shadcn `Collapsible` + `Card`)
   - Links from trace steps to specific citations in the answer
   - Visual: vertical timeline with connected cards
-- [ ] Add "View Agent Trace" button on completed research (only if trace data available)
+- [x] Add "View Agent Trace" button on completed research (only if trace data available)
 
 **Checkpoint:**
-- [ ] Trace timeline renders with all iterations
-- [ ] Each step expandable with full details
-- [ ] Clicking trace step highlights relevant citation
-- [ ] Clean fallback when no trace data available
+- [x] Trace timeline renders with all iterations
+- [x] Each step expandable with full details
+- [x] Clicking trace step highlights relevant citation
+- [x] Clean fallback when no trace data available
+
+**Built (M6):** `components/agent/AgentTrace.tsx` (decision header, one card per agent with a connected vertical timeline, each step's reasoning → action → result → confidence change, expandable details, citation chips) and `AgentTraceSheet.tsx` (the "View agent trace" button and sheet, with loading, error + retry and "No agent trace for this answer" states). `lib/agent-trace.ts` (`fetchAgentTrace`: 404 → no trace; `buildTraceFromEvents` for the mock stream), `hooks/useAgentTrace.ts`, `complete.turn_id` in `useResearch`, and `has_trace` on session turns, so the button shows only when a trace exists: on the home answer after a Deep run, on each traced turn of the session page and on Deep follow-ups. Clicking a citation chip closes the sheet, highlights that citation in the answer and moves focus to it. Cards use the redesign's surface styles rather than shadcn `Card`. Tests: `agentTrace.test.ts`, `AgentTrace.test.tsx`, `e2e/agent-trace.spec.ts` (mock), `e2e/agent-trace-live.spec.ts` (real backend: a Deep comparison's saved trace from the answer, the session page and a shared viewer), plus the layout check with the sheet open at 390–1440 px.
 
 ---
 

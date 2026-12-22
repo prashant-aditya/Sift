@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useMemo } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -30,6 +30,9 @@ import { ResearchStream } from "./ResearchStream";
 import { RunProgress } from "./RunProgress";
 import { EvidencePanel } from "./EvidencePanel";
 import { AgentThinking } from "@/components/agent/AgentThinking";
+import { AgentTraceSheet } from "@/components/agent/AgentTraceSheet";
+import { findCitationTarget } from "@/lib/agent-trace";
+import { buildTraceFromEvents } from "@/lib/agent-trace";
 import type { AgentEvent, AgentRunSummary } from "@/types/agent";
 import type {
   Citation,
@@ -50,6 +53,10 @@ interface ResearchViewProps {
   /** Deep research: the agent's live steps and, once done, its summary. */
   agentEvents?: AgentEvent[];
   agentSummary?: AgentRunSummary | null;
+  /** The saved session and answer (signed in): the agent trace is loaded
+   * from them; otherwise it is built from the live events. */
+  sessionId?: string | null;
+  turnId?: string | null;
   /** The question being researched, shown as the page title. */
   query?: string;
   depth?: ResearchDepth;
@@ -172,6 +179,8 @@ export function ResearchView({
   subQueries = [],
   agentEvents = [],
   agentSummary = null,
+  sessionId = null,
+  turnId = null,
   isStreaming,
   error,
   onRetry,
@@ -192,6 +201,9 @@ export function ResearchView({
     }
   }, []);
 
+  // A trace picks a citation: highlight it in the answer (focus moves there).
+  const highlightCitation = useCallback((id: number) => setSelectedId(id), []);
+
   const hasCitations = citations.length > 0;
   const isInitialLoading =
     (phase === "decomposing" || phase === "decomposed" || phase === "searching") &&
@@ -199,6 +211,16 @@ export function ResearchView({
   const isComplete = phase === "complete";
   const isError = phase === "error";
   const hasNoResults = isComplete && !tokens && citations.length === 0;
+
+  // Deep research: the run's own trace, for when nothing was saved.
+  const liveTrace = useMemo(
+    () =>
+      isComplete && agentSummary
+        ? buildTraceFromEvents(agentEvents, { sessionId, turnId, citations, summary: agentSummary })
+        : null,
+    [isComplete, agentSummary, agentEvents, sessionId, turnId, citations],
+  );
+  const showTrace = Boolean(liveTrace || (isComplete && agentSummary && turnId));
 
   let body: React.ReactNode;
   if (isError && error) {
@@ -224,12 +246,25 @@ export function ResearchView({
           onCitationClick={handleCitationClick}
           highlightedId={selectedId}
         />
-        {hasCitations && (
-          <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-border pt-4 xl:hidden">
-            <Button variant="ghost" size="sm" className="ml-auto text-orchid" onClick={() => setSheetOpen(true)}>
-              View all {citations.length} sources
-              <ArrowRight className="size-3.5" aria-hidden="true" />
-            </Button>
+        {(hasCitations || showTrace) && (
+          <div className={cn("mt-5 flex flex-wrap items-center gap-2 border-t border-border pt-4", !showTrace && "xl:hidden")}>
+            {showTrace && (
+              <AgentTraceSheet
+                sessionId={sessionId}
+                turnId={turnId}
+                fallback={liveTrace}
+                citations={citations}
+                onCitationClick={highlightCitation}
+                findCitation={(id) => findCitationTarget('article[aria-label="Answer"]', id)}
+                question={query}
+              />
+            )}
+            {hasCitations && (
+              <Button variant="ghost" size="sm" className="ml-auto text-orchid xl:hidden" onClick={() => setSheetOpen(true)}>
+                View all {citations.length} sources
+                <ArrowRight className="size-3.5" aria-hidden="true" />
+              </Button>
+            )}
           </div>
         )}
       </article>

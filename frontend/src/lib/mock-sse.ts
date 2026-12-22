@@ -1,10 +1,15 @@
 import type { Citation } from "@/types/research";
+import {
+  MOCK_MULTI_AGENT_RUN,
+  MOCK_MULTI_AGENT_SUMMARY,
+  isComparisonQuestion,
+} from "@/lib/mock-agent-runs";
 
 export function shouldUseMock(): boolean {
   return process.env.NEXT_PUBLIC_USE_MOCK === "true";
 }
 
-const MOCK_CITATIONS: Citation[] = [
+export const MOCK_CITATIONS: Citation[] = [
   {
     id: 1,
     title: "Understanding Large Language Models",
@@ -288,6 +293,35 @@ async function* generateMockAgentEvents(): AsyncGenerator<string> {
   });
 }
 
+/** Deep research on a comparison: the coordinator sends specialists. */
+async function* generateMockMultiAgentEvents(): AsyncGenerator<string> {
+  const sessionId = `mock-${Date.now()}`;
+  yield formatSSE("status", { phase: "planning", session_id: sessionId });
+  for (const step of MOCK_MULTI_AGENT_RUN) {
+    if (step.wait) await sleep(step.wait);
+    yield formatSSE(step.event, step.data);
+    if (step.event === "agent_action" && step.data.action === "dispatch") {
+      yield formatSSE("status", { phase: "searching", sources_active: 5, sub_queries_count: 0 });
+    }
+  }
+  await sleep(300);
+  yield formatSSE("status", { phase: "retrieving" });
+  await sleep(300);
+  yield formatSSE("status", { phase: "synthesizing" });
+  await sleep(200);
+  yield* mockAnswerTokens();
+
+  await sleep(200);
+  yield formatSSE("complete", {
+    session_id: sessionId,
+    turn_id: `mock-turn-${Date.now()}`,
+    sources_used: 22,
+    latency_ms: 7400,
+    citations: MOCK_CITATIONS,
+    agent: MOCK_MULTI_AGENT_SUMMARY,
+  });
+}
+
 async function* mockAnswerTokens(): AsyncGenerator<string> {
   for (const token of MOCK_ANSWER_TOKENS) {
     await sleep(20 + Math.random() * 40);
@@ -359,18 +393,25 @@ async function* generateMockEvents(): AsyncGenerator<string> {
 }
 
 /** A mock SSE response; Deep research (`body.depth === "deep"`) streams
- * the agent's steps. */
+ * the agent's steps, and a Deep comparison sends the specialists. */
 export function createMockResponse(body?: unknown): Response {
   const encoder = new TextEncoder();
-  const deep =
-    typeof body === "object" &&
-    body !== null &&
-    (body as { depth?: unknown }).depth === "deep";
+  const request = (typeof body === "object" && body !== null ? body : {}) as {
+    depth?: unknown;
+    query?: unknown;
+  };
+  const deep = request.depth === "deep";
+  const team = deep && typeof request.query === "string" && isComparisonQuestion(request.query);
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
-        for await (const chunk of deep ? generateMockAgentEvents() : generateMockEvents()) {
+        const events = team
+          ? generateMockMultiAgentEvents()
+          : deep
+            ? generateMockAgentEvents()
+            : generateMockEvents();
+        for await (const chunk of events) {
           controller.enqueue(encoder.encode(chunk));
         }
         controller.close();

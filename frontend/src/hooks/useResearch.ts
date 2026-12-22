@@ -31,6 +31,8 @@ interface UseResearchReturn {
   citations: Citation[];
   sourceStatuses: SourceStatus[];
   sessionId: string | null;
+  /** The saved answer (signed-in Deep research), for its agent trace. */
+  turnId: string | null;
   agentEvents: AgentEvent[];
   /** Deep research: how the agent's run went (from `complete`). */
   agentSummary: AgentRunSummary | null;
@@ -123,6 +125,7 @@ export function useResearch(): UseResearchReturn {
   const [citations, setCitations] = useState<Citation[]>([]);
   const [sourceStatuses, setSourceStatuses] = useState<SourceStatus[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [turnId, setTurnId] = useState<string | null>(null);
   const [agentEvents, setAgentEvents] = useState<AgentEvent[]>([]);
   const [agentSummary, setAgentSummary] = useState<AgentRunSummary | null>(null);
   // Deep research: the agent says which sources each step searches, so
@@ -199,6 +202,7 @@ export function useResearch(): UseResearchReturn {
         setSourceStatuses((prev) => settlePendingSources(prev, "skipped"));
           setCitations(payload.citations);
           setSessionId(payload.session_id);
+          setTurnId(payload.turn_id ?? null);
           setAgentSummary(payload.agent ?? null);
           // A signed-in run saved (or extended) a session: refresh the sidebar.
           if (payload.session_id) notifySessionsChanged();
@@ -261,6 +265,7 @@ export function useResearch(): UseResearchReturn {
     setCitations([]);
     setSourceStatuses([]);
     setSessionId(null);
+    setTurnId(null);
     setAgentEvents([]);
     setAgentSummary(null);
     setSubQueries([]);
@@ -291,6 +296,7 @@ export function useResearch(): UseResearchReturn {
 
       setTokens("");
       setCitations([]);
+      setTurnId(null);
       setAgentEvents([]);
       setAgentSummary(null);
       setSubQueries([]);
@@ -318,6 +324,7 @@ export function useResearch(): UseResearchReturn {
     citations,
     sourceStatuses,
     sessionId,
+    turnId,
     agentEvents,
     agentSummary,
     subQueries,

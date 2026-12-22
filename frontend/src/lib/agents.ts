@@ -8,6 +8,7 @@ import {
 import type {
   AgentActionEventData,
   AgentEvent,
+  AgentRunSummary,
   AgentType,
 } from "@/types/agent";
 
@@ -58,6 +59,7 @@ export function agentConfig(agent: string | undefined): AgentConfig {
 }
 
 const ACTION_LABELS: Record<string, string> = {
+  dispatch: "Assigning specialists",
   decompose: "Planning",
   search: "Searching",
   refine: "Rewording a search",
@@ -69,6 +71,42 @@ const ACTION_LABELS: Record<string, string> = {
 
 export function agentActionLabel(action: string | undefined): string {
   return ACTION_LABELS[action ?? ""] ?? "Thinking";
+}
+
+const ROUTE_LABELS: Record<string, string> = {
+  simple: "Focused question",
+  comparison: "Comparison",
+  theory: "Theory question",
+  implementation: "How-to question",
+};
+
+/** The coordinator's reading of the question, for the trace header. */
+export function questionKindLabel(kind: string | null | undefined): string | null {
+  return kind ? (ROUTE_LABELS[kind] ?? null) : null;
+}
+
+/** "Academic, Practitioner and Fact-checker". */
+export function listAgents(agents: readonly string[]): string {
+  const labels = agents.map((a) => agentConfig(a).label);
+  if (labels.length <= 1) return labels.join("");
+  return `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}`;
+}
+
+/** The panel headline once a run ends: steps, confidence and, for a team
+ * run, how many specialists took part. */
+export function describeRunSummary(summary: AgentRunSummary): string {
+  const steps = `${summary.iterations} ${summary.iterations === 1 ? "step" : "steps"}`;
+  const team =
+    summary.mode === "multi" && summary.agents?.length
+      ? `${summary.agents.length} ${summary.agents.length === 1 ? "agent" : "agents"} · `
+      : "";
+  return `${team}${steps} · ${formatConfidence(summary.confidence)} confident${summary.insufficient ? " · limited evidence" : ""}`;
+}
+
+/** "880 ms", "1.6 s" (a no-break space keeps the unit with the number). */
+export function formatDuration(ms: number): string {
+  if (ms < 1000) return `${Math.max(0, Math.round(ms))}\u00a0ms`;
+  return `${(ms / 1000).toFixed(1)}\u00a0s`;
 }
 
 /** One step of the agent's run: everything it reported for one iteration. */

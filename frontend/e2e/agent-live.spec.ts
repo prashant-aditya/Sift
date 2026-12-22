@@ -50,7 +50,7 @@ test("a Deep search streams the agent's steps and saves the run", async ({ page 
   await expect(page.getByRole("button", { name: "New research" })).toBeDisabled();
 
   await waitForResearchDone(page, 240_000);
-  await expect(panel.getByTestId("agent-headline")).toHaveText(/^\d+ steps? · \d+% confident/);
+  await expect(panel.getByTestId("agent-headline")).toHaveText(/^(\d agents? · )?\d+ steps? · \d+% confident/);
   await expect(steps.first().locator("time")).toHaveText(/^\d\d:\d\d:\d\d$/);
   await expect(steps.first()).toContainText(/Confidence \d+%/);
   await expect(page.getByRole("region", { name: "Research results" })).not.toBeEmpty();
@@ -82,7 +82,7 @@ test("a Deep follow-up on a saved session runs the agent too", async ({ page }) 
   const panel = page.getByRole("region", { name: "Agent reasoning" });
   await expect(panel).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("article", { name: "Follow-up answer" })).toBeVisible({ timeout: 240_000 });
-  await expect(panel.getByTestId("agent-headline")).toHaveText(/^\d+ steps? · \d+% confident/, {
+  await expect(panel.getByTestId("agent-headline")).toHaveText(/^(\d agents? · )?\d+ steps? · \d+% confident/, {
     timeout: 240_000,
   });
 

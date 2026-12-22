@@ -21,6 +21,8 @@ import { ResearchStream } from "@/components/research/ResearchStream";
 import { EvidencePanel } from "@/components/research/EvidencePanel";
 import { FollowUpInput } from "@/components/research/FollowUpInput";
 import { AgentThinking } from "@/components/agent/AgentThinking";
+import { AgentTraceSheet } from "@/components/agent/AgentTraceSheet";
+import { buildTraceFromEvents } from "@/lib/agent-trace";
 import { useResearchDefaults } from "@/lib/preferences";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ExportMenu } from "@/components/shared/ExportMenu";
@@ -85,14 +87,19 @@ function SessionDetailSkeleton() {
 function TurnView({
   turn,
   index,
+  sessionId,
   selectedId,
   onCitation,
+  onHighlight,
   onShowSources,
 }: {
   turn: Turn;
   index: number;
+  sessionId: string;
   selectedId: number | null;
   onCitation: (id: number) => void;
+  /** A citation picked in the agent trace: highlight it, nothing more. */
+  onHighlight: (id: number) => void;
   onShowSources: () => void;
 }) {
   return (
@@ -113,12 +120,28 @@ function TurnView({
         onCitationClick={onCitation}
         highlightedId={selectedId}
       />
-      {turn.citations.length > 0 && (
-        <div className="mt-4 flex border-t border-border pt-3">
-          <Button variant="ghost" size="sm" className="ml-auto text-orchid" onClick={onShowSources}>
-            <PanelRight className="size-3.5" aria-hidden="true" />
-            Sources ({turn.citations.length})
-          </Button>
+      {(turn.citations.length > 0 || turn.has_trace) && (
+        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border pt-3">
+          {turn.has_trace && (
+            <AgentTraceSheet
+              sessionId={sessionId}
+              turnId={turn.id}
+              citations={turn.citations}
+              onCitationClick={onHighlight}
+              findCitation={(id) =>
+                document.querySelector<HTMLElement>(
+                  `section[aria-labelledby="turn-${turn.id}"] [data-citation-id="${id}"]`,
+                )
+              }
+              question={turn.query}
+            />
+          )}
+          {turn.citations.length > 0 && (
+            <Button variant="ghost" size="sm" className="ml-auto text-orchid" onClick={onShowSources}>
+              <PanelRight className="size-3.5" aria-hidden="true" />
+              Sources ({turn.citations.length})
+            </Button>
+          )}
         </div>
       )}
     </section>
@@ -193,11 +216,34 @@ export default function SessionDetailPage({
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
+  // The citation picked in the follow-up's agent trace.
+  const [followUpCitation, setFollowUpCitation] = useState<number | null>(null);
+  const [followUpQuery, setFollowUpQuery] = useState("");
 
   const isFollowUpActive = research.phase !== "idle";
   const followUpSessionId = research.sessionId ?? id;
 
   const turns = useMemo(() => session?.turns ?? [], [session]);
+  // A finished Deep follow-up: its own trace, for when nothing was saved.
+  const followUpTrace = useMemo(
+    () =>
+      research.phase === "complete" && research.agentSummary
+        ? buildTraceFromEvents(research.agentEvents, {
+            sessionId: followUpSessionId,
+            turnId: research.turnId,
+            citations: research.citations,
+            summary: research.agentSummary,
+          })
+        : null,
+    [
+      research.phase,
+      research.agentSummary,
+      research.agentEvents,
+      research.turnId,
+      research.citations,
+      followUpSessionId,
+    ],
+  );
   const activeTurn = turns.find((t) => t.id === activeTurnId) ?? turns[turns.length - 1] ?? null;
 
   useEffect(() => {
@@ -210,6 +256,8 @@ export default function SessionDetailPage({
 
   const handleFollowUp = useCallback(
     (query: string) => {
+      setFollowUpCitation(null);
+      setFollowUpQuery(query);
       research.startFollowUp(id, query, followUpDepth);
     },
     [id, research, followUpDepth],
@@ -305,8 +353,13 @@ export default function SessionDetailPage({
               key={turn.id}
               turn={turn}
               index={i}
+              sessionId={session.id}
               selectedId={activeTurn?.id === turn.id ? selectedId : null}
               onCitation={(cid) => openSources(turn.id, cid)}
+              onHighlight={(cid) => {
+                setActiveTurnId(turn.id);
+                setSelectedId(cid);
+              }}
               onShowSources={() => openSources(turn.id, null)}
             />
           ))}
@@ -332,7 +385,25 @@ export default function SessionDetailPage({
                     tokens={research.tokens}
                     citations={research.citations}
                     isStreaming={research.isStreaming}
+                    highlightedId={followUpCitation}
                   />
+                  {followUpTrace && (
+                    <div className="mt-4 flex border-t border-border pt-3">
+                      <AgentTraceSheet
+                        sessionId={followUpSessionId}
+                        turnId={research.turnId}
+                        fallback={followUpTrace}
+                        citations={research.citations}
+                        onCitationClick={setFollowUpCitation}
+                        findCitation={(cid) =>
+                          document.querySelector<HTMLElement>(
+                            `article[aria-label="Follow-up answer"] [data-citation-id="${cid}"]`,
+                          )
+                        }
+                        question={followUpQuery}
+                      />
+                    </div>
+                  )}
                 </article>
               )}
             </div>

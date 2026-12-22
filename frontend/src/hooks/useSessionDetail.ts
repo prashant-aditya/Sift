@@ -48,6 +48,8 @@ function buildMockTurns(sessionId: string): Turn[] {
           "This architecture has become the backbone of modern NLP, powering models like GPT, BERT, and T5.",
         citations: MOCK_CITATIONS,
         created_at: new Date(Date.now() - 30 * 60 * 1000).toISOString(),
+        // Answered by Deep research: the mock agent trace.
+        has_trace: true,
       },
       {
         id: "t-002",

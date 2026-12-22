@@ -32,6 +32,7 @@ interface ApiTurn {
   answer: string;
   citations: Citation[];
   metrics: Record<string, unknown>;
+  has_trace?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -95,6 +96,7 @@ export function toSessionDetail(res: ApiSessionDetail): SessionDetail {
     answer: t.answer,
     citations: t.citations ?? [],
     created_at: t.created_at,
+    has_trace: Boolean(t.has_trace),
   }));
 
   const sourcesUsed = new Set<string>();
