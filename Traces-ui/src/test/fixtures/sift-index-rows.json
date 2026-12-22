@@ -1,0 +1,130 @@
+[
+  {
+    "trace_id": "45d8bd9593ea4958aec1cd9ccd2b9e92",
+    "correlation_id": null,
+    "endpoint": "POST /api/v1/research",
+    "content_type": "research",
+    "started_at": "2026-12-17T17:31:23.559Z",
+    "duration_ms": 22,
+    "status": "ok",
+    "dropped_spans": 0,
+    "span_count": 12,
+    "app_env": "development",
+    "kind": "http",
+    "api": "/api/v1/research",
+    "http_method": "POST",
+    "session_id": "ca023376-8794-4391-ab2d-cb5c6dbd2fe1",
+    "depth": "quick",
+    "query": "What is Python?",
+    "http_status": 200,
+    "summary": {
+      "depth": "quick",
+      "cached": false,
+      "sub_queries": 1,
+      "sources_used": 1,
+      "chunks": 1,
+      "citations": 1,
+      "answer_chars": 25,
+      "source_errors": 0,
+      "llm_calls": 2,
+      "llm_ms": 0,
+      "input_tokens": 1020,
+      "output_tokens": 52,
+      "cached_input_tokens": 20,
+      "reasoning_tokens": 10,
+      "estimated_cost_usd": 0.000431,
+      "unpriced_calls": 0
+    },
+    "llm_usage": [
+      {
+        "step": "synthesize",
+        "role": "synthesis",
+        "provider": "google",
+        "model": "gemini-2.5-flash",
+        "temperature": 0.3,
+        "max_tokens": 2048,
+        "effort": null,
+        "calls": 1,
+        "errors": 0,
+        "unpriced_calls": 0,
+        "input_tokens": 900,
+        "output_tokens": 40,
+        "cached_input_tokens": 0,
+        "cache_write_tokens": 0,
+        "reasoning_tokens": 10,
+        "cost_usd": 0.00037,
+        "total_ms": 0,
+        "max_ms": 0,
+        "latency_hist": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "step": "decompose_query",
+        "role": "decompose",
+        "provider": "google",
+        "model": "gemini-2.5-flash",
+        "temperature": 0.1,
+        "max_tokens": null,
+        "effort": null,
+        "calls": 1,
+        "errors": 0,
+        "unpriced_calls": 0,
+        "input_tokens": 120,
+        "output_tokens": 12,
+        "cached_input_tokens": 20,
+        "cache_write_tokens": 0,
+        "reasoning_tokens": 0,
+        "cost_usd": 6.06e-05,
+        "total_ms": 0,
+        "max_ms": 0,
+        "latency_hist": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "folder": "20261217T173123_research_45d8bd95",
+    "slowest": [
+      {
+        "stage": "decompose_query",
+        "duration_ms": 11
+      },
+      {
+        "stage": "llm_call",
+        "duration_ms": 11
+      },
+      {
+        "stage": "vector_store.upsert",
+        "duration_ms": 1
+      },
+      {
+        "stage": "hybrid_retrieve",
+        "duration_ms": 1
+      },
+      {
+        "stage": "synthesize",
+        "duration_ms": 1
+      }
+    ]
+  }
+]
