@@ -499,3 +499,42 @@ describe("useResearch: Deep research (the agent)", () => {
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ query: "and indexes?" });
   });
 });
+
+describe("useResearch: running a suggestion", () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    globalThis.fetch = originalFetch;
+  });
+
+  it("streams the suggestion's execute endpoint with the sources and depth", async () => {
+    const fetchMock = vi.fn().mockReturnValue(new Promise(() => {}));
+    globalThis.fetch = fetchMock;
+    const { result } = renderHook(() => useResearch());
+    await act(async () => {
+      result.current.startSuggestion("sug 1", ["wikipedia", "arxiv"], "quick");
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(result.current.phase).toBe("decomposing");
+    expect(result.current.sourceStatuses.map((s) => s.name)).toEqual(["wikipedia", "arxiv"]);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain("/api/v1/suggestions/sug%201/execute");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual({ sources: ["wikipedia", "arxiv"], depth: "quick" });
+  });
+
+  it("starts Deep suggestions in the planning phase", async () => {
+    globalThis.fetch = vi.fn().mockReturnValue(new Promise(() => {}));
+    const { result } = renderHook(() => useResearch());
+    await act(async () => {
+      result.current.startSuggestion("s", ["wikipedia"], "deep");
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(result.current.phase).toBe("planning");
+  });
+});

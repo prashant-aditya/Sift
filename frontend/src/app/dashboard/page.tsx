@@ -12,6 +12,7 @@ import { SourcePerformance } from "@/components/dashboard/SourcePerformance";
 import { CacheStats } from "@/components/dashboard/CacheStats";
 import { KnowledgeStats } from "@/components/dashboard/KnowledgeStats";
 import { RecentSessions } from "@/components/dashboard/RecentSessions";
+import { SuggestionCards } from "@/components/dashboard/SuggestionCards";
 import { DashboardCard, StatTile } from "@/components/dashboard/StatTile";
 import { activityPeak, percentChange } from "@/components/dashboard/format";
 import { useAnalytics } from "@/hooks/useAnalytics";
@@ -134,6 +135,8 @@ export default function DashboardPage() {
         />
         <CacheStats data={data.cache_stats} />
       </div>
+
+      <SuggestionCards />
 
       <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
         <DashboardCard

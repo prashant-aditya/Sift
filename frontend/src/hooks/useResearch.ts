@@ -4,6 +4,7 @@ import { useState, useCallback, useRef } from "react";
 import { useSSE } from "./useSSE";
 import { sseUrl } from "@/lib/api";
 import { notifySessionsChanged } from "@/lib/sessions";
+import { executeSuggestionPath } from "@/lib/suggestions";
 import { SOURCE_MAP, SOURCES } from "@/lib/constants";
 import { sourceDisplayName } from "@/hooks/useSources";
 import type {
@@ -49,6 +50,12 @@ interface UseResearchReturn {
     sessionId: string,
     query: string,
     depth?: ResearchDepth,
+  ) => void;
+  /** Run a proactive suggestion: streams like research, saved as "proactive". */
+  startSuggestion: (
+    suggestionId: string,
+    sources: string[],
+    depth: ResearchDepth,
   ) => void;
   reset: () => void;
 }
@@ -313,6 +320,22 @@ export function useResearch(): UseResearchReturn {
     [sseStart, sseAbort],
   );
 
+  const startSuggestion = useCallback(
+    (suggestionId: string, sources: string[], depth: ResearchDepth) => {
+      sseAbort();
+      resetState();
+
+      setSourceStatuses(buildInitialSourceStatuses(sources));
+      setPhase(depth === "deep" ? "planning" : "decomposing");
+
+      sseStart({
+        url: sseUrl(executeSuggestionPath(suggestionId)),
+        body: { sources, depth },
+      });
+    },
+    [sseStart, sseAbort, resetState],
+  );
+
   const reset = useCallback(() => {
     sseAbort();
     resetState();
@@ -332,6 +355,7 @@ export function useResearch(): UseResearchReturn {
     isStreaming: isConnected,
     startResearch,
     startFollowUp,
+    startSuggestion,
     reset,
   };
 }

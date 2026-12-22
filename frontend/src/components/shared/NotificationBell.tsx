@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { useRouter } from "next/navigation";
 import {
+  ArrowRight,
   Bell,
   Lightbulb,
   RefreshCw,
@@ -22,6 +23,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useNotifications } from "@/hooks/useNotifications";
+import { ROUTES } from "@/lib/constants";
+import { SUGGESTIONS_ANCHOR, suggestionHref } from "@/lib/suggestions";
+import { cn } from "@/lib/utils";
 import type { Notification } from "@/types/notification";
 
 function iconForType(type: Notification["type"]) {
@@ -43,11 +47,19 @@ function formatTimestamp(iso: string): string {
   });
 }
 
-function getNotificationHref(n: Notification): string {
-  if (n.session_id) return `/session/${encodeURIComponent(n.session_id)}`;
-  if (n.suggestion_id)
-    return `/dashboard?suggestion=${encodeURIComponent(n.suggestion_id)}`;
-  return "/dashboard";
+/** A new suggestion: "Research now" runs it straight away. */
+function suggestionLink(n: Notification): string | null {
+  if (!n.suggestion_id || !n.suggestion_query) return null;
+  return suggestionHref({ id: n.suggestion_id, suggested_query: n.suggestion_query });
+}
+
+export function getNotificationHref(n: Notification): string {
+  const suggestion = suggestionLink(n);
+  if (suggestion) return suggestion;
+  if (n.session_id) return ROUTES.session(encodeURIComponent(n.session_id));
+  // Several new suggestions: the list on the dashboard.
+  if (n.type === "proactive_research") return `${ROUTES.dashboard}#${SUGGESTIONS_ANCHOR}`;
+  return ROUTES.dashboard;
 }
 
 export function NotificationBell() {
@@ -123,6 +135,7 @@ export function NotificationBell() {
           recent.map((n) => {
             const Icon = iconForType(n.type);
             const ts = formatTimestamp(n.created_at);
+            const runsSuggestion = suggestionLink(n) !== null;
             return (
               <DropdownMenuItem
                 key={n.id}
@@ -130,7 +143,13 @@ export function NotificationBell() {
                 className="flex items-start gap-2"
               >
                 <div className="mt-0.5 flex size-5 items-center justify-center">
-                  <Icon className="size-4" />
+                  <Icon
+                    className={cn(
+                      "size-4",
+                      n.type === "proactive_research" && "text-orchid",
+                    )}
+                    aria-hidden="true"
+                  />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
@@ -151,6 +170,12 @@ export function NotificationBell() {
                   <div className="line-clamp-2 text-xs text-muted-foreground">
                     {n.body}
                   </div>
+                  {runsSuggestion && (
+                    <div className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-orchid">
+                      Research now
+                      <ArrowRight className="size-3" aria-hidden="true" />
+                    </div>
+                  )}
                   {ts && (
                     <div className="mt-1 text-[11px] text-muted-foreground/80">
                       {ts}

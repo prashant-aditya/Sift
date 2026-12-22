@@ -925,12 +925,12 @@ The frontend is developed independently from the backend. Where the backend isn'
 **Goal:** Dashboard shows proactive suggestions. Reusable empty state for all pages.
 
 **Morning — Suggestion Cards:**
-- [ ] Add suggestion section to `/dashboard`:
+- [x] Add suggestion section to `/dashboard`:
   - Fetch from `GET /api/v1/suggestions`
   - Each card: title, reasoning paragraph, suggested query, "Research Now" button
   - "Research Now" → `POST /api/v1/suggestions/{id}/execute` → navigate to `/` with streaming
   - Card types with icons: knowledge_gap (Lucide `CircleHelp`), stale_knowledge (`Clock`), incomplete_comparison (`GitCompare`)
-- [ ] Update `NotificationBell` to include proactive suggestion notifications
+- [x] Update `NotificationBell` to include proactive suggestion notifications
 
 **Afternoon — Reusable EmptyState:**
 - [x] Create `components/shared/EmptyState.tsx`:
@@ -939,9 +939,11 @@ The frontend is developed independently from the backend. Where the backend isn'
 - [x] Apply to all pages that need empty states — knowledge graph, dashboard, session sidebar, schedules, and no search results
 
 **Checkpoint:**
-- [ ] Suggestion cards render on dashboard with mock or real data
-- [ ] "Research Now" triggers research
+- [x] Suggestion cards render on dashboard with mock or real data
+- [x] "Research Now" triggers research
 - [x] EmptyState renders on all pages when no data — checked live with a new account (`e2e/phase3-live.spec.ts`)
+
+**Built (M7):** `components/dashboard/SuggestionCards.tsx` on the dashboard ("Suggested research"): one card per suggestion with its kind, title, reasoning and suggested question, a "Research now" link and a Dismiss button, plus loading, error + retry and "No suggestions right now" states, and a "Check now" button (`POST /suggestions/refresh`). Icons: knowledge gap `CircleHelp`, stale knowledge `Clock` (labelled "Needs an update"), unfinished comparison `GitCompare`, and trending `TrendingUp` (the backend's fourth kind; its card links the story). Deviation: "Research now" opens `/?suggestion=<id>&q=<question>`, and the home page streams `POST /suggestions/{id}/execute` (`useResearch.startSuggestion`) with your saved research defaults, then clears the address so a reload doesn't run it again. Signed out, it runs the question as normal research. `lib/suggestions.ts`, `hooks/useSuggestions.ts` (dismiss is optimistic and rolls back on error), `types/suggestion.ts`. `NotificationBell`: suggestion notifications get the lightbulb icon and a "Research now →" line and run the suggestion; "ready" notifications open the saved session; summaries open `/dashboard#suggestions`. Sessions from suggestions show a "Suggested" badge in the sidebar, Library and recent sessions. Tests: `suggestions.test.ts`, `SuggestionCards.test.tsx`, `useResearch.test.ts` (running a suggestion), `e2e/suggestions.spec.ts` (mock), `e2e/suggestions-live.spec.ts` (real backend: the dashboard matches the API; "Research now" runs, saves a tagged session named after the suggestion, and the bell opens it). Also fixed, found in the live run: a follow-up that fails on the session page now shows the error with "Try again" (the same panel as the home page), instead of a stopped progress panel (`e2e/followup-live.spec.ts`).
 
 ---
 

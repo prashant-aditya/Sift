@@ -62,6 +62,11 @@ export function saveResearchDefaults(defaults: ResearchDefaults): void {
   window.dispatchEvent(new Event(EVENT));
 }
 
+/** The saved defaults, read now (for code that runs once, outside rendering). */
+export function readResearchDefaults(): ResearchDefaults {
+  return parseResearchDefaults(readRaw());
+}
+
 /** The saved defaults; standard depth and every source until the browser has loaded them. */
 export function useResearchDefaults(): ResearchDefaults {
   const raw = useSyncExternalStore(subscribe, readRaw, () => null);
