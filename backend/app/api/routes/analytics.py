@@ -31,6 +31,7 @@ from app.db.models import (
     ResearchTurn,
     User,
 )
+from app.observability import traced
 from app.resilience.circuit_breaker import CircuitBreaker
 
 logger = logging.getLogger(__name__)
@@ -120,6 +121,7 @@ def _count_before(sorted_times: list[datetime], moment: datetime) -> int:
     return bisect_left(sorted_times, moment)
 
 
+@traced("analytics.summarize_turns", inputs=(), output=False)
 def summarize_turns(
     turns: Iterable[tuple[datetime, dict[str, Any] | None]], starts: list[datetime]
 ) -> tuple[CacheStats, list[WeekCount], dict[str, dict[str, Any]]]:
@@ -162,6 +164,7 @@ def summarize_turns(
     return cache, weeks, sources
 
 
+@traced("analytics.circuit_breakers", inputs=("names",))
 async def breaker_states(names: list[str]) -> dict[str, BreakerState]:
     """Circuit-breaker state per source. Empty if Redis can't be reached."""
     if not names:

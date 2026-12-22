@@ -49,10 +49,11 @@ __all__ = [
 
 
 def install() -> list[str]:
-    """Stamp call ids on log records; patch LLM SDKs in dev. Idempotent."""
+    """Stamp call ids on log records; in dev, also record LLM SDK calls,
+    database queries, outgoing HTTP calls and Redis commands. Idempotent."""
     request_ids.install_log_record_factory()
     if not trace_config.is_dev_env():
         return []
-    from app.observability import llm_autotrace
+    from app.observability import io_autotrace, llm_autotrace
 
-    return llm_autotrace.install()
+    return llm_autotrace.install() + io_autotrace.install()

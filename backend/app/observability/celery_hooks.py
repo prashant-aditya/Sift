@@ -76,7 +76,7 @@ def on_prerun(
     try:
         name = getattr(task, "name", None) or str(sender)
         content_type, persist, registered = content_apis.task_info(name)
-        if trace_config.scope() == "content" and not registered:
+        if not content_apis.in_scope(persist, registered, trace_config.scope()):
             return
         ids = _task_header(task, HEADER_IDS) or {}
         call = request_ids.begin(None)

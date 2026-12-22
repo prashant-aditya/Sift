@@ -266,9 +266,11 @@ class ResearchEnv:
 
             collection = VectorStore.collection_name_for_session(self.session_id)
             try:
-                await asyncio.to_thread(
-                    self._vector_store.upsert_chunks, collection, chunks
-                )
+                with span("vector_store.upsert", collection=collection) as step:
+                    await asyncio.to_thread(
+                        self._vector_store.upsert_chunks, collection, chunks
+                    )
+                    step.set_attr(chunks=len(chunks))
             except Exception:
                 logger.exception("Agent: storing %d chunks failed", len(chunks))
         return chunks

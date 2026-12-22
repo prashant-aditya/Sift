@@ -94,6 +94,7 @@ def list_rows(
     content_type: str | None = None,
     parent_task_id: str | None = None,
     status: str | None = None,
+    exclude_light: bool = False,
 ) -> list[dict[str, Any]]:
     rows = iter_index_rows()
     out: list[dict[str, Any]] = []
@@ -103,6 +104,8 @@ def list_rows(
         if parent_task_id and not _matches_request(row, parent_task_id):
             continue
         if status and row.get("status") != status:
+            continue
+        if exclude_light and row.get("light"):
             continue
         out.append(row)
         if len(out) >= max(1, min(limit, MAX_LIST)):
@@ -212,13 +215,15 @@ def search(
     limit: int = 50,
     content_type: str | None = None,
     max_runs: int = DEFAULT_SEARCH_RUNS,
+    exclude_light: bool = False,
 ) -> dict[str, Any]:
     needle = (q or "").strip().lower()
     max_runs = max(1, min(max_runs, MAX_SEARCH_RUNS))
     rows = [
         r
         for r in reversed(iter_index_rows())
-        if not content_type or r.get("content_type") == content_type
+        if (not content_type or r.get("content_type") == content_type)
+        and not (exclude_light and r.get("light"))
     ]
     scanned = rows[:max_runs]
     results: list[dict[str, Any]] = []

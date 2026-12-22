@@ -14,6 +14,7 @@ Domain code should not use this module directly: use ``@traced``, ``llm_call``,
 from __future__ import annotations
 
 import contextvars
+import inspect
 import logging
 import threading
 import time
@@ -35,14 +36,25 @@ STATUS_SKIPPED = "skipped"
 
 PERSIST_LLM = "llm"
 PERSIST_CONTENT = "content"
+# Always saved, but as a "quick read" with its own retention limit, so the
+# many small page loads never push out research runs.
+PERSIST_LIGHT = "light"
 PERSIST_ALWAYS = "always"
-_PERSIST_RANK = {PERSIST_LLM: 0, PERSIST_CONTENT: 1, PERSIST_ALWAYS: 2}
+_PERSIST_RANK = {
+    PERSIST_LLM: 0,
+    PERSIST_CONTENT: 1,
+    PERSIST_LIGHT: 2,
+    PERSIST_ALWAYS: 3,
+}
 
 # Every service must use the same edges: merge_llm_usage skips other lengths.
 LATENCY_EDGES_MS = (250, 500, 1000, 2000, 4000, 8000, 16000, 32000, 64000, 128000)
 TRACEBACK_CHARS = 4000
 ERROR_MESSAGE_CHARS = 2000
 SLOWEST_SPANS = 5
+# SQL statements listed on one step (the count and time cover all of them).
+MAX_STATEMENTS_PER_SPAN = 20
+STATEMENT_CHARS = 500
 
 _RESERVED_KEYS = {
     "trace_id",
@@ -60,6 +72,7 @@ _RESERVED_KEYS = {
     "root",
     "folder",
     "slowest",
+    "light",
 }
 
 _current_trace: ContextVar[Trace | None] = ContextVar("sift_trace", default=None)
@@ -340,6 +353,9 @@ class Trace:
         self.duration_ms: int | None = None
         self.summary_extra: dict[str, Any] = {}
         self._usage: dict[tuple, dict[str, Any]] = {}
+        # kind ("db", "http", "redis") -> [calls, milliseconds]
+        self._io: dict[str, list[float]] = {}
+        self.light = False
         self.queued_tasks: list[dict[str, Any]] = []
         self.keep = False
         self.finished = False
@@ -404,6 +420,46 @@ class Trace:
             self.content_type = content_type
         if _PERSIST_RANK.get(persist, 0) > _PERSIST_RANK.get(self.persist, 0):
             self.persist = persist
+
+    # -- database, HTTP and Redis totals -----------------------------------
+
+    def record_io(
+        self,
+        kind: str,
+        ms: float,
+        *,
+        span_: Span | None = None,
+        statement: str | None = None,
+    ) -> None:
+        """Count one database query, HTTP call or Redis command.
+
+        Queries and Redis commands are added up on the step that made them
+        (``db_queries``, ``db_ms``) instead of getting a step each: one page
+        load can make dozens, and steps are limited.
+        """
+        with self._lock:
+            if self.finished:
+                return
+            total = self._io.setdefault(kind, [0, 0.0])
+            total[0] += 1
+            total[1] += ms
+            if span_ is None:
+                return
+            calls_key, ms_key = _IO_KEYS[kind]
+            attrs = span_.attributes
+            attrs[calls_key] = int(attrs.get(calls_key) or 0) + 1
+            attrs[ms_key] = round(float(attrs.get(ms_key) or 0.0) + ms, 1)
+            if statement and self.capture_level == "full":
+                listed = attrs.setdefault("db_statements", [])
+                if len(listed) < MAX_STATEMENTS_PER_SPAN:
+                    listed.append(
+                        {
+                            "sql": trace_capture.truncate_text(
+                                statement, STATEMENT_CHARS
+                            ),
+                            "ms": round(ms, 1),
+                        }
+                    )
 
     # -- LLM cost roll-up --------------------------------------------------
 
@@ -514,6 +570,10 @@ class Trace:
         with self._lock:
             groups = list(self._usage.values())
             extra = dict(self.summary_extra)
+            for kind, (calls, ms) in self._io.items():
+                calls_key, ms_key = _IO_KEYS[kind]
+                extra[calls_key] = int(calls)
+                extra[ms_key] = int(round(ms))
         for g in groups:
             totals["llm_calls"] += g["calls"]
             totals["llm_ms"] += g["total_ms"]
@@ -547,6 +607,8 @@ class Trace:
             head.setdefault(key, value)
         if self.queued_tasks:
             head.setdefault("queued_tasks", len(self.queued_tasks))
+        if self.light:
+            head["light"] = True
         return head
 
     def to_dict(self) -> dict[str, Any]:
@@ -574,6 +636,13 @@ class Trace:
         row["slowest"] = self.slowest()
         return row
 
+
+# kind -> (count key, milliseconds key), on steps and in the summary.
+_IO_KEYS = {
+    "db": ("db_queries", "db_ms"),
+    "http": ("http_calls", "http_ms"),
+    "redis": ("redis_calls", "redis_ms"),
+}
 
 _USAGE_SUM_FIELDS = (
     "calls",
@@ -785,6 +854,7 @@ def end_trace(
             trace.status = STATUS_ERROR
         with trace._lock:
             trace.finished = True
+        trace.light = is_light(trace)
         trace.persist_decision = should_persist(trace)
     except Exception:
         logger.warning("tracing: end_trace failed", exc_info=True)
@@ -803,17 +873,34 @@ def unbind(trace: Trace | None) -> None:
     _safe_reset(_current_trace, t_trace, None)
 
 
-def should_persist(trace: Trace) -> bool:
-    """``always``/``keep_trace()``; otherwise only on LLM call, error or task."""
-    if not trace_config.tracing_enabled():
-        return False
-    if trace.persist == PERSIST_ALWAYS or trace.keep:
-        return True
+def _did_content_work(trace: Trace) -> bool:
     return (
         trace.summary()["llm_calls"] > 0
         or trace.status == STATUS_ERROR
         or bool(trace.queued_tasks)
     )
+
+
+def is_light(trace: Trace) -> bool:
+    """A quick read: registered ``light``, and it did nothing more than read.
+
+    One that failed, called an LLM or queued a task is kept with the main runs.
+    """
+    return (
+        trace.persist == PERSIST_LIGHT
+        and not trace.keep
+        and not _did_content_work(trace)
+    )
+
+
+def should_persist(trace: Trace) -> bool:
+    """``always``, ``light`` and ``keep_trace()``; otherwise only on an LLM
+    call, an error or a queued task."""
+    if not trace_config.tracing_enabled():
+        return False
+    if trace.persist in (PERSIST_ALWAYS, PERSIST_LIGHT) or trace.keep:
+        return True
+    return _did_content_work(trace)
 
 
 def flush(trace: Trace | None) -> str | None:
@@ -902,35 +989,64 @@ def bind_background(
     content_type: str = "background",
     persist: str = PERSIST_LLM,
 ) -> Callable[..., Any]:
-    """Wrap work that outlives the request: its own root, linked by origin."""
-    origin, correlation = chain_ids(_current_trace.get())
+    """Wrap work that outlives the request: its own root, linked by origin.
+
+    ``fn`` may be a function (for a thread) or a coroutine function (for
+    ``create_task``). Start the coroutine in a context of its own::
+
+        run = bind_background(update, name="knowledge_update")
+        loop.create_task(run(...), context=contextvars.Context())
+    """
+    current = _current_trace.get()
+    origin, correlation = chain_ids(current)
+    parent = current.trace_id if current is not None else None
+    user_id = current.attributes.get("user_id") if current is not None else None
     label = name or getattr(fn, "__name__", "background")
+
+    @contextmanager
+    def root(kwargs: dict[str, Any]) -> Iterator[None]:
+        ids = request_ids.begin(None)
+        attributes: dict[str, Any] = {"kind": "background"}
+        if origin:
+            attributes["origin_trace_id"] = origin
+        if parent and parent != origin:
+            attributes["parent_trace_id"] = parent
+        if user_id:
+            attributes["user_id"] = user_id
+        trace, owner = begin_trace(
+            label,
+            content_type=content_type,
+            persist=persist,
+            attributes=attributes,
+            correlation_id=correlation,
+            trace_id=ids.trace_id,
+        )
+        if trace is not None and owner and kwargs:
+            SpanHandle(trace.root, trace).set_input(**kwargs)
+        failure: BaseException | None = None
+        try:
+            yield
+        except BaseException as exc:
+            failure = exc
+            raise
+        finally:
+            if owner:
+                end_trace(trace, error=failure)
+                flush(trace)
+            request_ids.end(ids)
+
+    if inspect.iscoroutinefunction(fn):
+
+        async def async_runner(*args: Any, **kwargs: Any) -> Any:
+            with detached(), root(kwargs):
+                return await fn(*args, **kwargs)
+
+        return async_runner
 
     def runner(*args: Any, **kwargs: Any) -> Any:
         def _run() -> Any:
-            ids = request_ids.begin(None)
-            attributes = {"kind": "background"}
-            if origin:
-                attributes["origin_trace_id"] = origin
-            trace, owner = begin_trace(
-                label,
-                content_type=content_type,
-                persist=persist,
-                attributes=attributes,
-                correlation_id=correlation,
-                trace_id=ids.trace_id,
-            )
-            failure: BaseException | None = None
-            try:
+            with root(kwargs):
                 return fn(*args, **kwargs)
-            except BaseException as exc:
-                failure = exc
-                raise
-            finally:
-                if owner:
-                    end_trace(trace, error=failure)
-                    flush(trace)
-                request_ids.end(ids)
 
         return contextvars.Context().run(_run)
 

@@ -21,6 +21,7 @@ from jwt import ExpiredSignatureError, InvalidTokenError, PyJWKClient
 from jwt.exceptions import PyJWKClientError
 
 from app.config import get_settings
+from app.observability import traced
 
 _ASYMMETRIC_ALGORITHMS = ("ES256", "RS256")
 _AUDIENCE = "authenticated"
@@ -61,6 +62,7 @@ def _check_audience(payload: dict[str, Any]) -> None:
         raise _unauthorized("Invalid token")
 
 
+@traced("auth.verify_token", inputs=(), output=False)
 async def decode_supabase_token(token: str) -> dict[str, Any]:
     """Return the verified claims of a Supabase access token.
 

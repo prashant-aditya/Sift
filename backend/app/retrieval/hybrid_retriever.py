@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from app.db.vector_store import RetrievedChunk
 from app.ingestion.chunker import Chunk
-from app.observability import annotate, traced
+from app.observability import annotate, span, traced
 from app.retrieval.bm25 import BM25Index
 from app.retrieval.dense import DenseRetriever
 
@@ -79,8 +79,10 @@ class HybridRetriever:
 
         # Sparse (BM25) ranking over the session's chunks (in-memory).
         corpus = [c.text for c in chunks]
-        bm25 = BM25Index().fit(corpus)
-        bm25_results = bm25.query(query, top_k=min(self.bm25_top_k, len(corpus)))
+        with span("bm25_rank", corpus=len(corpus)) as step:
+            bm25 = BM25Index().fit(corpus)
+            bm25_results = bm25.query(query, top_k=min(self.bm25_top_k, len(corpus)))
+            step.set_attr(hits=len(bm25_results))
         bm25_ranked_ids = [chunks[r.doc_index].chunk_id for r in bm25_results]
 
         # Dense ranking via Chroma.

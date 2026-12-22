@@ -25,8 +25,11 @@ TRACE_VIEWER_KEY=<a long random string>   # lets Traces-ui read traces
 ```
 
 That is all you need. Start the API and worker as usual; traces appear in
-`logs/` (relative to where the process runs). `docker-compose.dev.yml` already
-sets `APP_ENV=development` and `TRACE_LOG_DIR=/app/logs` for both containers.
+`logs/` (relative to where the process runs). Both compose files mount
+`backend/logs` into the API, worker and beat containers. They must share that
+folder: the viewer runs in the API and reads only its own `logs/`, so without
+the mount it would miss every background task. On Linux, create `backend/logs`
+yourself first and make it writable for the container's user.
 
 Settings are read from the environment (then `.env`) **every time they are
 used**, so tests can flip them with `monkeypatch.setenv`.
@@ -39,12 +42,13 @@ used**, so tests can flip them with `monkeypatch.setenv`.
 | `TRACE_VIEWER_KEY` | unset | Shared key; Traces-ui sends it as `Authorization: Bearer <key>`. |
 | `TRACE_VIEWER_EMAILS` | unset | Comma-separated Supabase accounts allowed to sign in to Traces-ui. |
 | `SUPABASE_JWT_SECRET` | unset | Verifies Supabase access tokens (HS256) for the email sign-in. |
-| `TRACE_SCOPE` | `all` | `all` traces every route and task; `content` only the registered ones (section 4.5). |
+| `TRACE_SCOPE` | `all` | `all` traces every route and task; `content` leaves out quick reads (section 2) and anything not registered (section 4.5). |
 | `TRACE_CAPTURE_LEVEL` | `full` | `full` keeps inputs, outputs and prompts; `summary` keeps timings, tokens and cost only; `off` records nothing. |
 | `TRACE_MAX_FIELD_CHARS` | `20000` | Longer strings are cut and end with `…[truncated N chars]`. |
 | `TRACE_MAX_SPANS` | `500` | Spans past this are dropped (counted in `dropped_spans`). The cost roll-up still counts their LLM calls. |
 | `TRACE_LOG_DIR` | `logs` | Where run folders and the index go. |
-| `TRACE_KEEP_RUNS` | `200` | Run folders kept; older ones are deleted. |
+| `TRACE_KEEP_RUNS` | `200` | Run folders kept; older ones are deleted. Quick reads are not counted here. |
+| `TRACE_KEEP_LIGHT_RUNS` | `50` | Quick reads kept, **per type** (section 2). |
 | `TRACE_LOG_SPANS` | `true` | Log one line per finished span. |
 | `TRACE_CONSOLE_TREE` | `false` | Print each finished trace as a tree in the console. |
 | `LLM_PRICING_OVERRIDES` | unset | JSON, e.g. `{"gemini-2.5-flash": {"input": 0.3, "output": 2.5}}` (USD per 1M tokens). |
@@ -80,10 +84,33 @@ POST /api/v1/research                                         [12.97s]  ok
 │  └─ [4.53s] llm_call role=synthesis model=gemini-2.5-pro   input_tokens=5059 output_tokens=650 …
 ```
 
-A run is **saved** when it called an LLM, failed, or queued a Celery task, or
-when its route or task is registered with the `always` rule (section 4.5).
-Other runs, such as a plain `GET`, are dropped. Call `keep_trace()` to save one
-anyway.
+**Every API route and every Celery task is saved.** There are two kinds of run:
+
+- **Full runs**: research, follow-ups, anything that changes data, exports and
+  every background task.
+- **Quick reads**: page loads that only read data (sessions, notifications, the
+  dashboard, the graph). Their folder name starts with `light-<type>`. They have
+  a limit of their own, because the notification bell alone asks every minute
+  and would push out your research runs. Traces-ui hides them until you tick
+  *Show quick reads* or pick their type. A quick read that fails, calls an LLM or
+  queues a task is kept as a full run.
+
+Not traced: the viewer itself (`/api/v1/traces`), health checks and the API docs.
+
+### What each run records
+
+| What | How it shows |
+|---|---|
+| Pipeline and service steps | One step each: `decompose_query`, `search:<source>`, `extract_text`, `dedupe`, `chunk_text`, `embed`, `bm25_rank`, `dense_retrieve`, `synthesize`, `agent_reason`, `agent_tool:<name>`, `graph.*`, `export.*`, `analytics.*`, `proactive.*`, `trending.fetch`, `schedule.*`, `auth.verify_token` … |
+| LLM calls | An `llm_call` step with prompt, answer, tokens, cost and every attempt |
+| Outgoing HTTP calls | An `http <host>` step with method, path, query, status and size. Never headers or bodies; credentials in the query are redacted. |
+| Database queries | Added up on the step that ran them: `db_queries`, `db_ms`, and the SQL of the first 20 in `db_statements` (the text, never the values) |
+| Redis commands | Added up on the step: `redis_calls`, `redis_ms` |
+
+The run summary has the totals (`db_queries`, `http_calls`, `redis_calls` and
+their `_ms`). Times are added up, so they can exceed the run's own duration when
+calls ran in parallel. The last three rows need no code: `io_autotrace.py` hooks
+SQLAlchemy, httpx and redis.asyncio at startup, in development only.
 
 Celery tasks are separate runs. They are linked to the request that queued them
 by `origin_trace_id` and `parent_trace_id`, which travel in the task headers.
@@ -105,7 +132,7 @@ The viewer API is at `/api/v1/traces` (it is never traced itself):
 
 | Route | Returns |
 |---|---|
-| `GET /api/v1/traces` | index rows, newest first (`limit`, `content_type`, `status`, `parent_task_id`) |
+| `GET /api/v1/traces` | index rows, newest first (`limit`, `content_type`, `status`, `parent_task_id`, `exclude_light`) |
 | `GET /api/v1/traces/search?q=` | runs whose prompts, answers, inputs or outputs contain the text |
 | `GET /api/v1/traces/costs` | the Price Tracer report (`from`, `to`, `bucket`, `content_type`, `provider`, `model`, `user_id`) |
 | `GET /api/v1/traces/rate-card` | the prices in use and the date they were checked |
@@ -222,8 +249,13 @@ linked to the request by `origin_trace_id`:
 threading.Thread(target=bind_background(refresh, name="refresh_cache"), args=(key,)).start()
 ```
 
-`bind_background` wraps a **sync** function. For a coroutine, run it with
-`asyncio.run` inside the wrapped function.
+It takes a coroutine function too. Start it in a context of its own, or it
+would join the request's trace:
+
+```python
+run = bind_background(update, name="knowledge_update", content_type="knowledge_update")
+loop.create_task(run(session_id=sid), context=contextvars.Context())
+```
 
 ### 4.4 Celery tasks
 
@@ -233,12 +265,14 @@ the task records it in `queued_tasks`.
 
 ### 4.5 Register a new endpoint or task
 
-Add it to `app/observability/content_apis.py`, so it gets a `content_type` (a
+**Required:** `tests/test_observability/test_coverage.py` fails until every route
+and task is in `app/observability/content_apis.py`. Give it a `content_type` (a
 label for filters and the Price Tracer) and a save rule:
 
 ```python
-CONTENT_ROUTES[("POST", "/api/v1/summaries")] = ("summary", PERSIST_ALWAYS)
-CONTENT_TASKS["workers.tasks.summarize"] = ("summary", PERSIST_CONTENT)
+("POST", "/api/v1/summaries"): ("summary", PERSIST_ALWAYS),   # in CONTENT_ROUTES
+("GET", "/api/v1/summaries"): ("summary", PERSIST_LIGHT),     # only reads data
+"workers.tasks.summarize": ("summary", PERSIST_ALWAYS),       # in CONTENT_TASKS
 ```
 
 Use the route **template** (`/api/v1/research/{session_id}/followup`), not a
@@ -255,16 +289,19 @@ and flagged as **unpriced** in the trace and the Price Tracer.
 
 1. Is `APP_ENV` `development` or `dev` **in that process**? The Celery worker
    needs it too.
-2. Was the run saved? Runs without an LLM call, error or queued task are
-   dropped. Register the route with `always` or call `keep_trace()`.
+2. Is it a quick read (section 2)? Tick *Show quick reads* in Traces-ui. Older
+   ones are deleted sooner, after `TRACE_KEEP_LIGHT_RUNS` of the same type.
+   Is a **background task** missing? Then the containers don't share `logs/`
+   (section 1).
 3. Is the path untraced? `/api/v1/traces`, `/api/v1/health` and the API docs
    never are (`UNTRACED_PREFIXES`).
-4. Is `TRACE_SCOPE=content` set while the route or task is not registered?
+4. Is `TRACE_SCOPE=content` set? It leaves out quick reads.
 5. Did the work run outside the request, in a plain `threading.Thread` or an
    `asyncio.create_task` started after the response? Use `with_context` or
    `bind_background`.
-6. Is it a raw HTTP call (the NVIDIA branch, or any `httpx` call)? Wrap it
-   in `llm_call` and call `record_response`.
+6. Is it an LLM behind a raw HTTP call (the NVIDIA branch)? It shows as a plain
+   `http <host>` step with no tokens or cost until you wrap it in `llm_call` and
+   call `record_response`.
 7. Was the span limit hit? Check `dropped_spans` in the trace. The cost is
    still in `llm_usage`, but the steps are gone.
 8. Is the cost $0? Either the model is missing from `pricing.py` (`priced:
@@ -299,3 +336,7 @@ UI expects: `TRACE_FIXTURE=path/to/_trace.json npm test`.
 - NVIDIA calls are traced only where Sift wraps them in `llm_call` (the query
   analyser and synthesiser do). A new raw HTTP call needs the same wrapper.
 - Embeddings are recorded as an `embed` step, with no tokens or cost.
+- ChromaDB, DuckDuckGo (its own HTTP client) and Supabase's signing keys are
+  timed as part of the step that uses them, not call by call.
+- Celery's own Redis traffic (queueing, results) is not counted.
+- What happens in the browser is not traced.

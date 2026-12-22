@@ -28,7 +28,7 @@ from app.db.models import (
 )
 from app.db.vector_store import RetrievedChunk, VectorStore
 from app.knowledge.graph import GraphEdge, GraphNode, KnowledgeGraph
-from app.observability import span
+from app.observability import span, traced
 
 DEFAULT_DECAY_PER_DAY = 0.01
 DEFAULT_ENTITY_BOOST = 1.2
@@ -242,6 +242,9 @@ class KnowledgeMemory:
     # Connections
     # ------------------------------------------------------------------
 
+    @traced(
+        "graph.find_connections", inputs=("source", "target", "max_depth"), output=False
+    )
     async def find_connections(
         self,
         *,
@@ -322,6 +325,7 @@ class KnowledgeMemory:
     # Timeline
     # ------------------------------------------------------------------
 
+    @traced("graph.timeline", inputs=("name",), output=False)
     async def get_timeline(
         self, *, user_id: UUID, name: str
     ) -> Optional[list[TimelineEntry]]:

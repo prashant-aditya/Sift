@@ -78,7 +78,8 @@ def viewer_enabled() -> bool:
 
 
 def scope() -> str:
-    """``all`` traces every route and task; ``content`` only registered ones."""
+    """``all`` traces everything; ``content`` skips quick reads and anything
+    not registered in ``content_apis``."""
     val = (env("TRACE_SCOPE") or "all").strip().lower()
     return val if val in {"all", "content"} else "all"
 
@@ -119,6 +120,11 @@ def index_file() -> Path:
 
 def keep_runs() -> int:
     return integer("TRACE_KEEP_RUNS", 200, minimum=1)
+
+
+def keep_light_runs() -> int:
+    """Quick reads kept **per type**, apart from ``TRACE_KEEP_RUNS``."""
+    return integer("TRACE_KEEP_LIGHT_RUNS", 50, minimum=1)
 
 
 def write_per_run_file() -> bool:

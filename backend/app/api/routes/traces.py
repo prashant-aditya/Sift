@@ -53,6 +53,9 @@ def list_traces(
     content_type: Optional[str] = None,
     parent_task_id: Optional[str] = None,
     status_: Optional[Literal["ok", "error"]] = Query(None, alias="status"),
+    exclude_light: bool = Query(
+        False, description="Leave out quick reads (page loads that only read data)"
+    ),
     _viewer: TraceViewer = Depends(get_trace_viewer),
 ) -> dict[str, Any]:
     rows = trace_store.list_rows(
@@ -60,6 +63,7 @@ def list_traces(
         content_type=content_type,
         parent_task_id=parent_task_id,
         status=status_,
+        exclude_light=exclude_light,
     )
     return {
         "trace_dir": str(trace_config.trace_dir()),
@@ -80,10 +84,15 @@ def search_traces(
     max_runs: int = Query(
         trace_store.DEFAULT_SEARCH_RUNS, ge=1, le=trace_store.MAX_SEARCH_RUNS
     ),
+    exclude_light: bool = False,
     _viewer: TraceViewer = Depends(get_trace_viewer),
 ) -> dict[str, Any]:
     return trace_store.search(
-        q, limit=limit, content_type=content_type, max_runs=max_runs
+        q,
+        limit=limit,
+        content_type=content_type,
+        max_runs=max_runs,
+        exclude_light=exclude_light,
     )
 
 

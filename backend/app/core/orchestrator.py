@@ -13,7 +13,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -33,7 +33,15 @@ from app.db.vector_store import RetrievedChunk
 from app.ingestion.chunker import Chunk
 from app.ingestion.embedder import EmbeddingGenerator
 from app.ingestion.pipeline import IngestionPipeline
-from app.observability import annotate, annotate_trace, set_summary, span, traced
+from app.observability import (
+    annotate,
+    annotate_trace,
+    bind_background,
+    set_summary,
+    span,
+    traced,
+)
+from app.observability.tracing import PERSIST_ALWAYS
 from app.retrieval.dense import DenseRetriever
 from app.retrieval.hybrid_retriever import HybridRetriever
 from app.sources.base import SourceAdapter, SourceResult
@@ -398,16 +406,29 @@ class ResearchOrchestrator:
                 step.set_attr(mode="skipped")
                 return
             step.set_attr(mode="inline")
-            # A fresh context: the request's trace may end before this does.
+            # The request's trace may end before this does, so it gets a trace
+            # of its own (linked to the request) and a fresh context.
+            update = bind_background(
+                self._update_knowledge,
+                name="knowledge_update",
+                content_type="knowledge_update",
+                persist=PERSIST_ALWAYS,
+            )
             task = asyncio.get_running_loop().create_task(
-                self._run_knowledge_update(kwargs), context=contextvars.Context()
+                self._run_knowledge_update(update, kwargs),
+                context=contextvars.Context(),
             )
             self._background_tasks.add(task)
             task.add_done_callback(self._background_tasks.discard)
 
-    async def _run_knowledge_update(self, kwargs: dict[str, str]) -> None:
+    async def _update_knowledge(self, **kwargs: str) -> None:
+        await self._knowledge_updater.process_turn(**kwargs)
+
+    async def _run_knowledge_update(
+        self, update: Callable[..., Awaitable[None]], kwargs: dict[str, str]
+    ) -> None:
         try:
-            await self._knowledge_updater.process_turn(**kwargs)
+            await update(**kwargs)
         except Exception:
             logger.exception(
                 "In-process knowledge update failed session=%s", kwargs["session_id"]

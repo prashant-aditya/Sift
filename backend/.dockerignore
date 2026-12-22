@@ -1,0 +1,6 @@
+# Traces hold prompts and answers: never bake them into an image.
+logs/
+**/__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

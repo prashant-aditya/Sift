@@ -11,8 +11,10 @@ Layout under ``TRACE_LOG_DIR`` (default ``logs/``)::
         01-<step>.json      one file per span; the dotted prefix is the seq path
 
 The index row is appended **last**, so a reader never sees a row whose folder is
-missing. The oldest folders are pruned past ``TRACE_KEEP_RUNS``; the index is
-rotated past ``TRACE_INDEX_MAX_BYTES``.
+missing. The oldest folders are pruned past ``TRACE_KEEP_RUNS``. Quick reads
+(``light-<type>`` in the folder name) are counted apart, ``TRACE_KEEP_LIGHT_RUNS``
+per type, so page loads never push out research runs. The index is rotated past
+``TRACE_INDEX_MAX_BYTES``.
 """
 
 from __future__ import annotations
@@ -37,6 +39,9 @@ logger = logging.getLogger("sift.trace")
 _index_lock = threading.Lock()
 _SLUG_RE = re.compile(r"[^A-Za-z0-9_.:-]+")
 FOLDER_RE = re.compile(r"^\d{8}T\d{6}_[A-Za-z0-9_.-]+_[0-9a-f]{8}$")
+LIGHT_PREFIX = "light-"
+# Between "<stamp>_" and "_<id8>".
+_TYPE_SLICE = slice(16, -9)
 
 
 def slug(text: str, limit: int = 60) -> str:
@@ -46,7 +51,8 @@ def slug(text: str, limit: int = 60) -> str:
 
 def folder_name(trace: Trace) -> str:
     stamp = trace.started_dt.strftime("%Y%m%dT%H%M%S")
-    return f"{stamp}_{slug(trace.content_type, 40)}_{trace.trace_id[:8]}"
+    prefix = LIGHT_PREFIX if trace.light else ""
+    return f"{stamp}_{prefix}{slug(trace.content_type, 40)}_{trace.trace_id[:8]}"
 
 
 def _json_dump(path: Path, data: Any) -> None:
@@ -139,17 +145,24 @@ def append_index_row(row: dict[str, Any]) -> None:
 
 
 def prune_runs(base: Path) -> int:
-    keep = trace_config.keep_runs()
     try:
         folders = sorted(
             p for p in base.iterdir() if p.is_dir() and FOLDER_RE.match(p.name)
         )
     except OSError:
         return 0
+    groups: dict[str, list[Path]] = {}
+    for folder in folders:
+        kind = folder.name[_TYPE_SLICE]
+        groups.setdefault(kind if kind.startswith(LIGHT_PREFIX) else "", []).append(
+            folder
+        )
     removed = 0
-    for old in folders[: max(0, len(folders) - keep)]:
-        shutil.rmtree(old, ignore_errors=True)
-        removed += 1
+    for kind, runs in groups.items():
+        keep = trace_config.keep_light_runs() if kind else trace_config.keep_runs()
+        for old in runs[: max(0, len(runs) - keep)]:
+            shutil.rmtree(old, ignore_errors=True)
+            removed += 1
     return removed
 
 
