@@ -218,9 +218,8 @@ def refresh_research(  # type: ignore[no-untyped-def]
 
     registry = _build_source_registry()
     if sources:
-        adapters = [
-            a for a in (registry.get(s) for s in sources) if a and a.is_available()
-        ]
+        named = (registry.get(s) for s in dict.fromkeys(sources))
+        adapters = [a for a in named if a and a.is_available()]
     else:
         adapters = registry.get_available()
 

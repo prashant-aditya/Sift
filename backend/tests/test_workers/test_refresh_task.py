@@ -102,7 +102,10 @@ def world(monkeypatch):
     monkeypatch.setattr(
         tasks,
         "_build_source_registry",
-        lambda: SimpleNamespace(get_available=lambda: world.sources),
+        lambda: SimpleNamespace(
+            get_available=lambda: world.sources,
+            get=lambda name: next((s for s in world.sources if s.name == name), None),
+        ),
     )
     monkeypatch.setattr(tasks, "QueryAnalyzer", FakeAnalyzer)
     monkeypatch.setattr(tasks, "EmbeddingGenerator", lambda **_: None)
@@ -116,9 +119,9 @@ def world(monkeypatch):
     return world
 
 
-def _refresh() -> dict:
+def _refresh(**options: object) -> dict:
     return tasks.refresh_research.apply(
-        kwargs={"query_hash": "a" * 64, "query": "What is a B-tree?"}
+        kwargs={"query_hash": "a" * 64, "query": "What is a B-tree?", **options}
     ).get()
 
 
@@ -146,6 +149,13 @@ def test_searches_the_sources_side_by_side(world):
     _refresh()
     # Two sub-queries of 0.3 s each; one source after another would take 3.6 s.
     assert time.perf_counter() - started < 2
+
+
+def test_a_source_named_many_times_is_searched_once(world):
+    world.sources = [FakeSource("arxiv"), FakeSource("wikipedia")]
+    _refresh(sources=["arxiv"] * 50)
+    assert world.sources[0].asked == ["part one", "part two"]
+    assert world.sources[1].asked == []
 
 
 def test_a_failing_source_is_asked_once_and_the_rest_still_count(world):
