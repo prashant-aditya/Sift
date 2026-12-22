@@ -473,6 +473,15 @@ class TestPricing:
         assert price is not None and price.free_tier
         assert pricing.resolve(None, "who-knows")[1] is None
 
+    def test_the_model_sift_runs_on_has_a_price(self):
+        cost = pricing.cost_breakdown(
+            "google",
+            "gemini-3.1-flash-lite",
+            input_tokens=1_000_000,
+            output_tokens=1_000_000,
+        )
+        assert cost["cost_usd"] == pytest.approx(1.75)
+
     def test_long_context_rates(self):
         small = pricing.cost_breakdown(
             "google", "gemini-2.5-pro", input_tokens=100_000, output_tokens=0

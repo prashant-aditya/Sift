@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -20,6 +21,8 @@ from fastapi.routing import APIRoute
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.core import synthesizer as synthesizer_module
+from app.core.synthesizer import Synthesizer
 from app.observability import (
     content_apis,
     io_autotrace,
@@ -220,6 +223,42 @@ class TestIo:
         (step,) = find_spans(trace.to_dict()["root"], "http down.example.com")
         assert step["error"]["type"] == "ConnectError"
         assert trace.summary()["http_calls"] == 1
+
+    async def test_a_streamed_nvidia_answer_reports_its_tokens(
+        self, dev_env, monkeypatch
+    ):
+        """NVIDIA only counts a streamed answer's tokens when asked to."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            asked = json.loads(request.content).get("stream_options") or {}
+            events = [{"choices": [{"delta": {"content": "Hello [1]."}}]}]
+            if asked.get("include_usage"):
+                usage = {"prompt_tokens": 900, "completion_tokens": 40}
+                events.append({"choices": [], "usage": usage})
+            body = "".join(f"data: {json.dumps(e)}\n\n" for e in events)
+            return httpx.Response(200, content=f"{body}data: [DONE]\n\n".encode())
+
+        real_client = httpx.AsyncClient
+        monkeypatch.setattr(
+            synthesizer_module.httpx,
+            "AsyncClient",
+            lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw),
+        )
+        synthesizer = Synthesizer(api_key="g-key", model="gemini-x")
+        with running_trace() as trace:
+            tokens = [
+                token
+                async for token in synthesizer._synthesize_via_nvidia(
+                    "question",
+                    temperature=0.3,
+                    max_tokens=100,
+                    model="nvidia/some-model",
+                    api_key="n-key",
+                )
+            ]
+        assert tokens == ["Hello [1]."]
+        summary = trace.summary()
+        assert (summary["input_tokens"], summary["output_tokens"]) == (900, 40)
 
     async def test_llm_requests_are_not_listed_twice(self, dev_env, io_hooks):
         transport = httpx.MockTransport(lambda _r: httpx.Response(200, json={}))
