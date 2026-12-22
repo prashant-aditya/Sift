@@ -12,6 +12,7 @@ const live = Boolean(process.env.E2E_BASE_URL);
 
 const PAGES = [
   "/",
+  "/agents",
   "/knowledge",
   "/dashboard",
   "/settings",

@@ -4,12 +4,14 @@ import { useState, useCallback } from "react";
 import { usePathname } from "next/navigation";
 import { PanelLeftClose, PanelLeft } from "lucide-react";
 
+import { CosmicBackground } from "@/components/cosmic/CosmicBackground";
 import { Button } from "@/components/ui/button";
 import { AppRail } from "@/components/layout/AppRail";
 import { Header } from "@/components/layout/Header";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useSession } from "@/hooks/useSession";
 import { useAuth } from "@/hooks/useAuth";
+import { useSkyScene } from "@/lib/sky-scene";
 import { cn } from "@/lib/utils";
 
 /** Design spec: a 220–260 px left rail. */
@@ -27,6 +29,9 @@ export function AppShell({ children }: AppShellProps) {
   const pathname = usePathname();
   // Sign in and sign up have their own full-page layout.
   const bare = pathname?.startsWith("/auth/") ?? false;
+
+  // The full sky on the landing and sign-in pages, a quiet one where people work.
+  const scene = useSkyScene(bare || pathname === "/" ? "full" : "quiet");
 
   const toggleCollapsed = useCallback(() => setCollapsed((c) => !c), []);
 
@@ -59,7 +64,8 @@ export function AppShell({ children }: AppShellProps) {
   ) : null;
 
   return (
-    <div className="relative flex h-dvh overflow-hidden bg-background">
+    <div className="relative isolate flex h-dvh overflow-hidden bg-background">
+      <CosmicBackground scene={scene} />
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-popover focus:px-3 focus:py-2 focus:text-sm focus:text-popover-foreground focus:shadow-md focus:outline-none focus:ring-2 focus:ring-ring"
@@ -99,7 +105,7 @@ export function AppShell({ children }: AppShellProps) {
         </aside>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="relative z-[1] flex min-w-0 flex-1 flex-col overflow-hidden">
         {!bare && (
           <Header
             signedIn={showSidebar}

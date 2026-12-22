@@ -170,6 +170,76 @@
     /* Playfair Display defaults to old-style figures; numbers read better lining. */
     font-variant-numeric: lining-nums;
   }
+
+  /* Tailwind 4 leaves the arrow cursor on buttons. Everything that can be
+     clicked shows the hand; what is switched off shows "not allowed". */
+  :is(
+      a[href],
+      button,
+      summary,
+      select,
+      [role="button"],
+      [role="tab"],
+      [role="radio"],
+      [role="switch"],
+      [role="checkbox"],
+      [role^="menuitem"],
+      [role="option"]
+    ):not(:disabled, [aria-disabled="true"], [data-disabled]),
+  label:has(:is([type="checkbox"], [type="radio"], [role="checkbox"], [role="switch"], [role="radio"])) {
+    cursor: pointer;
+  }
+  :is(button, select, [role="button"], [role="switch"], [role="checkbox"], [role="radio"]):is(
+      :disabled,
+      [aria-disabled="true"],
+      [data-disabled]
+    ) {
+    cursor: not-allowed;
+  }
+
+  /* Spotlight cards: a soft violet light and a lit edge follow the pointer.
+     sky.ts sets --mx and --my; without it (reduced motion, touch) the light
+     rests at the top of the card. */
+  [data-spotlight] {
+    position: relative;
+    isolation: isolate;
+  }
+  [data-spotlight]::before,
+  [data-spotlight]::after {
+    content: "";
+    position: absolute;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+  }
+  [data-spotlight]::before {
+    inset: 0;
+    z-index: -1;
+    background: radial-gradient(
+      300px circle at var(--mx, 50%) var(--my, 0px),
+      color-mix(in srgb, var(--ring) 13%, transparent),
+      transparent 72%
+    );
+  }
+  [data-spotlight]::after {
+    inset: -1px;
+    padding: 1px;
+    background: radial-gradient(
+      220px circle at var(--mx, 50%) var(--my, 0px),
+      color-mix(in srgb, var(--orchid) 75%, transparent),
+      transparent 70%
+    );
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+  }
+  @media (hover: hover) {
+    [data-spotlight]:hover::before,
+    [data-spotlight]:hover::after {
+      opacity: 1;
+    }
+  }
 }
 
 @layer utilities {
@@ -200,6 +270,116 @@
     text-transform: uppercase;
     color: var(--muted-foreground);
   }
+
+  /* Filled violet buttons glow under the pointer and give a little when
+     pressed. Focused ones keep their focus ring instead of the glow. */
+  :is(a, button).bg-primary {
+    transition-property: color, background-color, border-color, box-shadow, scale, opacity;
+    transition-duration: 0.2s;
+  }
+  @media (hover: hover) {
+    :is(a, button).bg-primary:hover:not(:disabled, :focus-visible) {
+      box-shadow:
+        0 0 0 1px color-mix(in srgb, var(--orchid) 35%, transparent),
+        0 8px 28px -8px color-mix(in srgb, var(--ring) 75%, transparent);
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :is(a, button).bg-primary:active:not(:disabled) {
+      scale: 0.97;
+    }
+  }
+
+  /* Cards that lead somewhere rise a little under the pointer. */
+  .hover-lift {
+    transition:
+      translate 0.25s ease,
+      border-color 0.25s ease,
+      box-shadow 0.25s ease;
+  }
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .hover-lift:hover {
+      translate: 0 -3px;
+      box-shadow: 0 18px 40px -24px color-mix(in srgb, var(--ring) 70%, transparent);
+    }
+  }
+
+  /* A light passes slowly over gradient text. */
+  .text-shimmer {
+    background-size: 220% 100%;
+    animation: text-shimmer 9s ease-in-out infinite alternate;
+  }
+
+  /* Hidden unless the browser can tie it to the scroll (below). */
+  .scroll-progress {
+    display: none;
+  }
+}
+
+/* Scroll-driven effects, with no JavaScript. Browsers without them, and people
+   who prefer less motion, see the finished page. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    /* Comes up into place as it enters the screen. */
+    .reveal {
+      animation-name: reveal;
+      animation-duration: auto;
+      animation-timing-function: ease-out;
+      animation-fill-mode: both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 55%;
+    }
+    /* A thin line along the top that fills as the page is read. */
+    .scroll-progress {
+      display: block;
+      transform-origin: left;
+      animation-name: scroll-progress;
+      animation-duration: auto;
+      animation-timing-function: linear;
+      animation-fill-mode: both;
+      animation-timeline: scroll(nearest block);
+    }
+  }
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(36px);
+  }
+}
+
+@keyframes scroll-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes text-shimmer {
+  from {
+    background-position: 0% 50%;
+  }
+  to {
+    background-position: 100% 50%;
+  }
+}
+
+@keyframes planet-sway {
+  from {
+    transform: rotate(-9deg);
+  }
+  to {
+    transform: rotate(13deg);
+  }
+}
+
+@keyframes orbit {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @keyframes citation-highlight {
@@ -222,6 +402,8 @@
 @theme inline {
   --animate-citation-highlight: citation-highlight 1.5s ease-in-out 3;
   --animate-typing-blink: typing-blink 0.8s step-end infinite;
+  --animate-planet-sway: planet-sway 26s ease-in-out infinite alternate;
+  --animate-orbit: orbit 140s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

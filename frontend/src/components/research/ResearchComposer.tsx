@@ -34,6 +34,8 @@ interface ResearchComposerProps {
   /** Controlled question text (e.g. filled by example prompts). */
   query?: string;
   onQueryChange?: (query: string) => void;
+  /** Depth asked for by a link (`/?depth=deep`); used until the person picks one. */
+  linkedDepth?: ResearchDepth;
   className?: string;
 }
 
@@ -47,6 +49,7 @@ export function ResearchComposer({
   onSubmit,
   query: controlled,
   onQueryChange,
+  linkedDepth,
   className,
 }: ResearchComposerProps) {
   const [ownQuery, setOwnQuery] = useState(() => {
@@ -81,7 +84,7 @@ export function ResearchComposer({
     return selected.length > 0 ? selected : availableSources;
   }, [availableSources, deselected]);
   const [ownDepth, setDepth] = useState<ResearchDepth | null>(null);
-  const depth = ownDepth ?? defaults.depth;
+  const depth = ownDepth ?? linkedDepth ?? defaults.depth;
   const [touched, setTouched] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -103,6 +106,15 @@ export function ResearchComposer({
   const tooShort = trimmed.length > 0 && trimmed.length < MIN_QUERY_CHARS;
   const canSubmit =
     trimmed.length >= MIN_QUERY_CHARS && activeSources.length > 0 && !isStreaming;
+
+  // On a slow connection people type before the page's code has loaded. Those
+  // key presses never reached onChange, so take over the text in the box.
+  useEffect(() => {
+    const typed = textareaRef.current?.value ?? "";
+    if (typed && !query) setQuery(typed.slice(0, MAX_QUERY_CHARS));
+    // Only once, when the page takes over the server's HTML.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Grow with the text, up to about six lines.
   useEffect(() => {

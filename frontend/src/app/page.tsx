@@ -13,7 +13,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { useAnonymousSession } from "@/hooks/useAnonymousSession";
 import { useSources } from "@/hooks/useSources";
 import { ROUTES } from "@/lib/constants";
-import { readResearchDefaults } from "@/lib/preferences";
+import { parseDepth, readResearchDefaults } from "@/lib/preferences";
+import { useQuietSky } from "@/lib/sky-scene";
 import { cn } from "@/lib/utils";
 import type { ResearchDepth, Citation } from "@/types/research";
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
@@ -160,6 +161,27 @@ function SuggestionLauncher({
   return null;
 }
 
+interface ComposerLink {
+  depth?: ResearchDepth;
+  query?: string;
+}
+
+/**
+ * `/?depth=deep&q=<question>` (from the AI Agents page) fills in the composer
+ * without starting anything. A suggestion link is SuggestionLauncher's.
+ */
+function ComposerLinkReader({ onLink }: { onLink: (link: ComposerLink) => void }) {
+  const params = useSearchParams();
+  const depth = parseDepth(params.get("depth"));
+  const query = params.has("suggestion") ? "" : (params.get("q")?.trim().slice(0, 2000) ?? "");
+
+  useEffect(() => {
+    if (depth || query) onLink({ depth, query });
+  }, [depth, query, onLink]);
+
+  return null;
+}
+
 export default function HomePage() {
   const {
     phase,
@@ -189,11 +211,15 @@ export default function HomePage() {
   const resultsRef = useRef<HTMLDivElement>(null);
 
   const [currentQuery, setCurrentQuery] = useState("");
+  const [link, setLink] = useState<ComposerLink>({});
   const [currentDepth, setCurrentDepth] = useState<ResearchDepth>("standard");
   const [pastTurns, setPastTurns] = useState<CompletedTurn[]>([]);
   const turnCounter = useRef(0);
   const anonSessionIdRef = useRef<string | null>(null);
   const savedTurnRef = useRef(false);
+
+  // Calm the background while there is an answer to read.
+  useQuietSky(isActive);
 
   // Entering the workspace: start at the top of it.
   useEffect(() => {
@@ -233,6 +259,7 @@ export default function HomePage() {
       turnCounter.current = 0;
       anonSessionIdRef.current = null;
       savedTurnRef.current = false;
+      setLink({});
       setCurrentQuery(query);
       setCurrentDepth(depth);
       startResearch(query, sources, depth);
@@ -295,6 +322,7 @@ export default function HomePage() {
   const launcher = (
     <Suspense fallback={null}>
       <SuggestionLauncher ready={!authLoading && !sourcesLoading} onLaunch={handleSuggestion} />
+      <ComposerLinkReader onLink={setLink} />
     </Suspense>
   );
 
@@ -306,6 +334,8 @@ export default function HomePage() {
           isStreaming={isStreaming}
           onSubmit={handleSubmit}
           signedIn={isAuthenticated}
+          linkedQuery={link.query}
+          linkedDepth={link.depth}
         />
       </>
     );

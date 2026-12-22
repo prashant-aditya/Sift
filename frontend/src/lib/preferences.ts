@@ -17,6 +17,11 @@ const KEY = "sift:research-defaults";
 const EVENT = "sift:research-defaults";
 const DEPTHS: ResearchDepth[] = ["quick", "standard", "deep"];
 
+/** A depth from outside the app's own code (a link, saved settings), if it is a real one. */
+export function parseDepth(value: unknown): ResearchDepth | undefined {
+  return DEPTHS.find((d) => d === value);
+}
+
 export const DEFAULT_RESEARCH_DEFAULTS: ResearchDefaults = { depth: "standard", deselected: [] };
 
 export function parseResearchDefaults(raw: string | null): ResearchDefaults {
@@ -24,9 +29,7 @@ export function parseResearchDefaults(raw: string | null): ResearchDefaults {
   try {
     const value = JSON.parse(raw) as Partial<ResearchDefaults>;
     return {
-      depth: DEPTHS.includes(value.depth as ResearchDepth)
-        ? (value.depth as ResearchDepth)
-        : "standard",
+      depth: parseDepth(value.depth) ?? "standard",
       deselected: Array.isArray(value.deselected)
         ? value.deselected.filter((s): s is string => typeof s === "string")
         : [],

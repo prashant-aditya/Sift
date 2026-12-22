@@ -13,9 +13,11 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 
+import { Orbit, Planet } from "@/components/cosmic/Planet";
 import { ResearchComposer } from "@/components/research/ResearchComposer";
 import { Wordmark } from "@/components/shared/Wordmark";
 import { useSources } from "@/hooks/useSources";
+import { AGENT_CONFIG } from "@/lib/agents";
 import { API_BASE_URL } from "@/lib/api";
 import { ROUTES } from "@/lib/constants";
 import { cn } from "@/lib/utils";
@@ -36,26 +38,25 @@ const CHAIN = [
   { icon: Network, title: "Knowledge graph", text: "Entities and links join your graph for next time." },
 ];
 
-// Fixed star positions (percent of the hero), so server and client match.
-const STARS: [number, number, number, number][] = [
-  [6, 12, 2, 0.5], [14, 64, 1, 0.4], [22, 30, 2, 0.6], [31, 8, 1, 0.5], [38, 72, 2, 0.3],
-  [47, 18, 1, 0.6], [55, 84, 1, 0.4], [63, 10, 2, 0.5], [71, 58, 1, 0.5], [79, 26, 2, 0.4],
-  [86, 76, 1, 0.6], [93, 14, 2, 0.5], [9, 88, 1, 0.4], [66, 40, 1, 0.3], [27, 50, 1, 0.4],
-  [88, 44, 1, 0.5], [44, 92, 2, 0.3], [17, 38, 1, 0.5],
-];
-
 interface LandingProps {
   isStreaming: boolean;
   onSubmit: (query: string, sources: string[], depth: ResearchDepth) => void;
   /** Signed in: show only the hero and composer, without the product tour. */
   signedIn?: boolean;
+  /** From the page's link (`/?depth=…&q=…`); used until the person changes them. */
+  linkedQuery?: string;
+  linkedDepth?: ResearchDepth;
 }
 
-export function Landing({ isStreaming, onSubmit, signedIn = false }: LandingProps) {
-  const [query, setQuery] = useState(() => {
-    if (typeof window === "undefined") return "";
-    return new URL(window.location.href).searchParams.get("q")?.slice(0, 2000) ?? "";
-  });
+export function Landing({
+  isStreaming,
+  onSubmit,
+  signedIn = false,
+  linkedQuery = "",
+  linkedDepth,
+}: LandingProps) {
+  const [ownQuery, setQuery] = useState<string | null>(null);
+  const query = ownQuery ?? linkedQuery;
   const { sources } = useSources();
 
   const fillExample = (text: string) => {
@@ -66,26 +67,18 @@ export function Landing({ isStreaming, onSubmit, signedIn = false }: LandingProp
   };
 
   return (
-    <div className="relative isolate overflow-hidden bg-deep text-foreground">
-      {/* Decoration: a star field and a planet's lit edge (dark theme only). */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 hidden dark:block">
-        {STARS.map(([x, y, s, o], i) => (
-          <span
-            key={i}
-            className="absolute rounded-full bg-white"
-            style={{ left: `${x}%`, top: `${y * 9}px`, width: s, height: s, opacity: o }}
-          />
-        ))}
-        <div
-          className="absolute -right-64 top-36 size-[660px] rounded-full"
-          style={{
-            background: "radial-gradient(circle at 65% 40%, #121218 0%, #050507 62%)",
-            boxShadow:
-              "inset 30px 0 70px -22px rgba(196,167,255,0.45), -40px 0 140px -50px rgba(139,92,246,0.40)",
-          }}
-        />
-        <div className="absolute -left-96 top-64 size-[900px] rounded-full border border-[rgba(196,167,255,0.10)]" />
+    // Clipped, not "hidden": a hidden box would count as the scroller that the
+    // scroll effects below follow. The stars behind are the shell's backdrop.
+    <div className="relative isolate overflow-clip text-foreground">
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10">
+        <Planet className="-right-64 top-36 size-[660px]" />
+        <Orbit className="-left-96 top-64 size-[900px]" />
       </div>
+      {!signedIn && (
+        <div aria-hidden="true" className="sticky top-0 z-20 -mb-0.5 h-0.5">
+          <div className="scroll-progress h-full bg-gradient-to-r from-[#6d28d9] via-[#8b5cf6] to-[#c4a7ff]" />
+        </div>
+      )}
 
       <section
         aria-labelledby="hero-title"
@@ -101,7 +94,7 @@ export function Landing({ isStreaming, onSubmit, signedIn = false }: LandingProp
         >
           Knowledge,
           <br />
-          <span className="bg-gradient-to-r from-[#6d28d9] to-[#8b5cf6] bg-clip-text pr-[0.06em] italic text-transparent dark:from-[#ede4ff] dark:via-[#c4a7ff] dark:to-[#8b5cf6]">
+          <span className="text-shimmer bg-gradient-to-r from-[#6d28d9] to-[#8b5cf6] bg-clip-text pr-[0.06em] italic text-transparent dark:from-[#ede4ff] dark:via-[#c4a7ff] dark:to-[#8b5cf6]">
             connected.
           </span>
         </h1>
@@ -115,6 +108,7 @@ export function Landing({ isStreaming, onSubmit, signedIn = false }: LandingProp
           onSubmit={onSubmit}
           query={query}
           onQueryChange={setQuery}
+          linkedDepth={linkedDepth}
           className="max-w-[760px]"
         />
 
@@ -146,7 +140,7 @@ export function Landing({ isStreaming, onSubmit, signedIn = false }: LandingProp
             ].map(([n, label], i) => (
               <div
                 key={label}
-                className={cn("text-center", i > 0 && "sm:border-l sm:border-border")}
+                className={cn("reveal text-center", i > 0 && "sm:border-l sm:border-border")}
               >
                 <p className="font-serif text-5xl leading-none">{n}</p>
                 <p className="mt-2 text-[13px] text-muted-foreground">{label}</p>
@@ -157,7 +151,7 @@ export function Landing({ isStreaming, onSubmit, signedIn = false }: LandingProp
           <section
             id="how-it-works"
             aria-labelledby="how-title"
-            className="scroll-mt-20 border-y border-border bg-background"
+            className="scroll-mt-20 border-y border-border bg-background/75"
           >
             <div className="mx-auto max-w-[1200px] px-4 py-24 sm:px-6">
               <p className="meta-label !text-orchid">How it works</p>
@@ -169,7 +163,7 @@ export function Landing({ isStreaming, onSubmit, signedIn = false }: LandingProp
               </p>
               <ol className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
                 {CHAIN.map(({ icon: Icon, title, text }, i) => (
-                  <li key={title} className="flex flex-col gap-2.5 rounded-[16px] border border-border bg-card p-5">
+                  <li key={title} data-spotlight className="reveal flex flex-col gap-2.5 rounded-[16px] border border-border bg-card p-5">
                     <span className="flex items-center justify-between">
                       <Icon className="size-5 text-orchid" aria-hidden="true" />
                       <span className="font-mono text-[10px] text-muted-foreground">Step {i + 1}</span>
@@ -251,13 +245,25 @@ export function Landing({ isStreaming, onSubmit, signedIn = false }: LandingProp
                   ))}
                 </div>
               </Feature>
-              <Feature title="Research agents" soon text="Deep mode will plan, search and check its own work, with every step shown.">
-                <p className="text-xs text-muted-foreground">Coming in a later release.</p>
+              <Feature title="Research agents" text="Deep mode plans, searches and checks its own work, with every step shown.">
+                <div className="flex flex-col items-start gap-3.5">
+                  <ul aria-label="The agents" className="flex flex-wrap gap-2">
+                    {Object.values(AGENT_CONFIG).map(({ label, icon: Icon, badgeClass }) => (
+                      <li key={label} className={cn("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs", badgeClass)}>
+                        <Icon className="size-3.5" aria-hidden="true" />
+                        {label}
+                      </li>
+                    ))}
+                  </ul>
+                  <Link href={ROUTES.agents} className="inline-flex items-center gap-1.5 rounded-sm text-[13px] text-orchid underline-offset-4 hover:underline">
+                    Meet the agents <ArrowRight className="size-3.5" aria-hidden="true" />
+                  </Link>
+                </div>
               </Feature>
             </div>
           </section>
 
-          <section className="mx-auto flex max-w-[1200px] flex-col items-center px-4 pb-24 text-center sm:px-6">
+          <section className="reveal mx-auto flex max-w-[1200px] flex-col items-center px-4 pb-24 text-center sm:px-6">
             <h2 className="font-serif text-[clamp(36px,5vw,56px)] font-normal leading-tight">
               Start with a <em className="text-orchid">question.</em>
             </h2>
@@ -277,6 +283,7 @@ export function Landing({ isStreaming, onSubmit, signedIn = false }: LandingProp
               <span className="text-muted-foreground">A research engine for curious minds.</span>
               <nav aria-label="Footer" className="flex flex-wrap gap-5 sm:ml-auto">
                 <a href="#how-it-works" className="text-muted-foreground hover:text-foreground">How it works</a>
+                <Link href={ROUTES.agents} className="text-muted-foreground hover:text-foreground">AI agents</Link>
                 <a href="#sources" className="text-muted-foreground hover:text-foreground">Sources</a>
                 <a href={`${API_BASE_URL}/docs`} target="_blank" rel="noopener noreferrer" className="text-muted-foreground hover:text-foreground">API docs</a>
                 <a href="#self-hosting" className="text-muted-foreground hover:text-foreground">Self-hosting</a>
@@ -292,22 +299,15 @@ export function Landing({ isStreaming, onSubmit, signedIn = false }: LandingProp
 function Feature({
   title,
   text,
-  soon = false,
   children,
 }: {
   title: string;
   text: string;
-  soon?: boolean;
   children?: React.ReactNode;
 }) {
   return (
-    <article className="flex h-full flex-col gap-3.5 rounded-[20px] border border-border bg-surface-2 p-6">
-      <div className="flex items-center gap-2">
-        <h3 className="text-base font-semibold">{title}</h3>
-        {soon && (
-          <span className="ml-auto rounded-full bg-raised px-2 py-0.5 text-[10px] font-medium text-muted-foreground">Soon</span>
-        )}
-      </div>
+    <article data-spotlight className="reveal flex h-full flex-col gap-3.5 rounded-[20px] border border-border bg-surface-2 p-6">
+      <h3 className="text-base font-semibold">{title}</h3>
       <p className="text-[13px] leading-relaxed text-muted-foreground">{text}</p>
       <div className="mt-auto">{children}</div>
     </article>

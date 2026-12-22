@@ -17,6 +17,7 @@ interface HeaderProps {
 
 const MARKETING_LINKS = [
   { label: "How it works", href: "/#how-it-works" },
+  { label: "AI agents", href: ROUTES.agents },
   { label: "Sources", href: "/#sources" },
   { label: "Self-hosting", href: "/#self-hosting" },
 ];
@@ -28,7 +29,7 @@ export function Header({ signedIn = false, mobileNavSlot, sidebarToggleSlot }: H
     // Signed in: navigation lives in the rail; the bar holds global actions.
     return (
       <header
-        className="relative z-10 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-background px-4 text-foreground"
+        className="relative z-10 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-background/70 px-4 text-foreground"
         role="banner"
       >
         {sidebarToggleSlot}
@@ -47,7 +48,7 @@ export function Header({ signedIn = false, mobileNavSlot, sidebarToggleSlot }: H
   // Signed out: the product's top navigation.
   return (
     <header
-      className="relative z-10 flex h-16 shrink-0 items-center gap-6 border-b border-border/60 bg-deep px-4 text-foreground sm:px-6"
+      className="relative z-10 flex h-16 shrink-0 items-center gap-6 border-b border-border/60 bg-deep/60 px-4 text-foreground sm:px-6"
       role="banner"
     >
       <Link href={ROUTES.home} aria-label="Sift home" className="rounded-md">

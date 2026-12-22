@@ -524,6 +524,7 @@ export default function SchedulesPage() {
               {schedules.map((s) => (
                 <li
                   key={s.id}
+                  data-spotlight
                   className="flex flex-col gap-3 rounded-card border bg-card px-5 py-[18px]"
                 >
                   <div className="flex flex-wrap items-center gap-2.5">
