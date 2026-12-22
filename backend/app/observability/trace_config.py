@@ -148,9 +148,14 @@ def storage() -> str:
     return "local"
 
 
+# Published in .env.example, so it protects nothing.
+_EXAMPLE_VIEWER_KEY = "change-me-long-random-string"
+
+
 def viewer_key() -> str:
     """Shared dev key accepted by the viewer routes as a bearer token."""
-    return (env("TRACE_VIEWER_KEY") or "").strip()
+    key = (env("TRACE_VIEWER_KEY") or "").strip()
+    return "" if key == _EXAMPLE_VIEWER_KEY else key
 
 
 def viewer_emails() -> set[str]:

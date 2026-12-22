@@ -17,7 +17,9 @@ format is the same as the other services that use Traces-ui.
 
 ## 1. Turn it on
 
-Add to `backend/.env` (all keys are in `.env.example`):
+Add to `backend/.env` (all keys are in `.env.example`). `docker-compose.dev.yml`
+already sets `APP_ENV`, so with Docker you only need the key. The example key
+from `.env.example` is refused, because anyone can read it there.
 
 ```env
 APP_ENV=development

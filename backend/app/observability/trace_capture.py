@@ -1,6 +1,7 @@
 """Turn arbitrary Python values into small, JSON-safe, redacted trace values.
 
-* Keys that look like secrets are replaced by ``***redacted***``.
+* Keys that look like secrets are replaced by ``***redacted***``, and so is the
+  token inside a share link.
 * ``full``: strings over ``TRACE_MAX_FIELD_CHARS`` keep their head and end with
   ``…[truncated N chars]`` (Traces-ui parses that marker). Lists keep 50 items.
 * ``summary``: strings over 240 chars become ``{len, sha1_8, preview}``. Lists
@@ -25,8 +26,11 @@ from app.observability import trace_config
 
 REDACTED = "***redacted***"
 _SECRET_KEY_RE = re.compile(
-    r"(?i)(api[_-]?key|secret|(?:^|[_-])token$|authorization|password|passwd|credential)"
+    r"(?i)(api[_-]?key|secret|(?:^|[_-])token$|authorization|password|passwd|credential"
+    r"|^share$)"
 )
+# A session's share link opens the session for whoever holds it.
+_SHARE_LINK_RE = re.compile(r"(?i)([?&]share=)[^&#\s\"'<>]+")
 MAX_DEPTH = 6
 FULL_LIST_ITEMS = 50
 SUMMARY_LIST_ITEMS = 10
@@ -85,6 +89,7 @@ def _capture(value: Any, level: str, depth: int) -> Any:
     if isinstance(value, float):
         return value if math.isfinite(value) else str(value)
     if isinstance(value, str):
+        value = _SHARE_LINK_RE.sub(rf"\1{REDACTED}", value)
         return _summarize_text(value) if level == "summary" else truncate_text(value)
     if isinstance(value, (bytes, bytearray, memoryview)):
         return f"<{len(value)} bytes>"

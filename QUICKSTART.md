@@ -43,7 +43,7 @@ GOOGLE_API_KEY=your-google-api-key-here
 # NVIDIA_API_KEY=your-nvidia-key-here
 ```
 
-All other settings have sensible defaults and can be left unchanged.
+All other settings have sensible defaults and can be left unchanged. Don't set `APP_ENV=development` on a server that others can reach: it records questions and answers for debugging. Development mode below sets it for you.
 
 ## Step 3: Start the backend
 

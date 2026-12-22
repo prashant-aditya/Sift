@@ -5,7 +5,11 @@ Regression test: ``Settings`` used to reject unknown .env keys, so adding
 from starting.
 """
 
+from pathlib import Path
+
 from app.config import Settings
+
+ENV_EXAMPLE = Path(__file__).resolve().parents[2] / ".env.example"
 
 
 def test_settings_ignore_tracing_keys_in_env_file(tmp_path):
@@ -23,9 +27,18 @@ def test_settings_ignore_tracing_keys_in_env_file(tmp_path):
     assert not hasattr(settings, "app_env")
 
 
-def test_env_example_loads(tmp_path):
+def test_env_example_loads():
     """Every key in .env.example must be accepted."""
-    from pathlib import Path
+    Settings(_env_file=ENV_EXAMPLE)
 
-    example = Path(__file__).resolve().parents[2] / ".env.example"
-    Settings(_env_file=example)
+
+def test_env_example_is_safe_to_copy_to_a_server():
+    """A plain copy must not record people's questions, open the trace viewer
+    with a published key, or turn the fallback on with a key that can't work."""
+    active = {
+        line.split("=", 1)[0].strip()
+        for line in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
+        if "=" in line and not line.lstrip().startswith("#")
+    }
+    assert "GOOGLE_API_KEY" in active
+    assert not active & {"APP_ENV", "ENV", "TRACE_VIEWER_KEY", "NVIDIA_API_KEY"}

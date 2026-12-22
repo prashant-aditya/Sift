@@ -1253,7 +1253,7 @@ class ResearchOrchestrator:
     # ------------------------------------------------------------------
 
     def _resolve_adapters(self, sources: Optional[list[str]]) -> list[SourceAdapter]:
-        """Map requested source names to available adapters.
+        """Map requested source names to available adapters, each one once.
 
         Falls back to all available adapters when *sources* is ``None`` or
         none of the requested names match a registered, available adapter.
@@ -1262,7 +1262,7 @@ class ResearchOrchestrator:
             return self._source_registry.get_available()
 
         adapters: list[SourceAdapter] = []
-        for name in sources:
+        for name in dict.fromkeys(sources):
             adapter = self._source_registry.get(name)
             if adapter and adapter.is_available():
                 adapters.append(adapter)
@@ -1277,7 +1277,7 @@ class ResearchOrchestrator:
         """Requested source names that cannot be searched, with the reason,
         so the client can mark them failed instead of waiting forever."""
         missing: list[tuple[str, str]] = []
-        for name in sources or []:
+        for name in dict.fromkeys(sources or []):
             adapter = self._source_registry.get(name)
             if adapter is None:
                 missing.append((name, "unknown source"))
