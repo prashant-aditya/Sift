@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { AlertCircle, Github, Loader2, Lock, Mail } from "lucide-react";
+import { AlertCircle, Loader2, Lock, Mail } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { safeRedirect } from "@/lib/safe-redirect";
 import {
@@ -15,8 +15,8 @@ import {
   AuthField,
   authLinkClass,
   authPrimaryClass,
-  authSecondaryClass,
 } from "@/components/auth/AuthLayout";
+import { SocialSignIn } from "@/components/auth/SocialSignIn";
 
 const loginSchema = z.object({
   email: z.string().email("Please enter a valid email address"),
@@ -29,9 +29,11 @@ export function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectTo = safeRedirect(searchParams.get("redirect"));
-  const { signIn, signInWithGitHub } = useAuth();
-  const [serverError, setServerError] = useState<string | null>(null);
-  const [isGitHubLoading, setIsGitHubLoading] = useState(false);
+  const { signIn } = useAuth();
+  // The callback route sends people back here with ?error= when sign-in didn't finish.
+  const [serverError, setServerError] = useState<string | null>(() =>
+    searchParams.has("error") ? "We couldn't finish signing you in. Please try again." : null,
+  );
 
   const {
     register,
@@ -50,16 +52,6 @@ export function LoginForm() {
     } else {
       router.push(redirectTo);
       router.refresh();
-    }
-  }
-
-  async function handleGitHub() {
-    setServerError(null);
-    setIsGitHubLoading(true);
-    const { error } = await signInWithGitHub();
-    if (error) {
-      setServerError(error.message);
-      setIsGitHubLoading(false);
     }
   }
 
@@ -106,19 +98,7 @@ export function LoginForm() {
 
       <AuthDivider />
 
-      <button
-        type="button"
-        className={authSecondaryClass}
-        onClick={handleGitHub}
-        disabled={isGitHubLoading || isSubmitting}
-      >
-        {isGitHubLoading ? (
-          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-        ) : (
-          <Github className="size-4" aria-hidden="true" />
-        )}
-        Continue with GitHub
-      </button>
+      <SocialSignIn disabled={isSubmitting} onError={setServerError} />
 
       <p className="mt-1 text-center text-[13px] text-muted-foreground">
         New here?{" "}

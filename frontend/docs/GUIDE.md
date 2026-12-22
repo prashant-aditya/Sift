@@ -79,10 +79,27 @@ All settings are environment variables, read at build time. Next.js builds `NEXT
 |---|---|---|
 | `NEXT_PUBLIC_API_URL` | `http://localhost:8000` | Base URL of the Sift backend. The app calls `<url>/api/v1/...`. |
 | `NEXT_PUBLIC_USE_MOCK` | unset (off) | `true` uses the built-in sample data everywhere. Any other value uses the backend only; there is no silent fallback to mock data. |
-| `NEXT_PUBLIC_SUPABASE_URL` | empty | Supabase project URL, for email and GitHub sign-in. |
+| `NEXT_PUBLIC_SUPABASE_URL` | empty | Supabase project URL, for sign-in with email, Google or GitHub. |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | empty | Supabase anon (public) key. |
 
 The test-only variables are listed under [Testing](#testing).
+
+### Google and GitHub sign-in
+
+Email sign-in works as soon as the two Supabase variables are set. Google and GitHub are off in a new Supabase project. Until you switch one on, its button says that it isn't available yet.
+
+**Both:** in Supabase, open Authentication → URL Configuration. Set the Site URL to the address of your site, and add `<your site>/auth/callback` to the redirect URLs, for example `http://localhost:3000/auth/callback`.
+
+**Google:**
+
+1. In Supabase, open Authentication → Providers → Google and copy the callback URL. It looks like `https://<project>.supabase.co/auth/v1/callback`.
+2. In the [Google Auth Platform](https://console.cloud.google.com/auth/overview), create a project and fill in Branding and Audience. Choose External so that any Gmail account can sign in.
+3. Under Clients, create an OAuth client of the type "Web application". Add your site's address (`http://localhost:3000`) as a JavaScript origin, and the callback URL from step 1 as a redirect URI.
+4. Paste the client ID and secret into Supabase's Google page, switch the provider on, and save. The secret stays in Supabase; Sift never needs it.
+
+Sift asks Google only for the name, email address and profile picture, so users don't have to be on Google's list of test users.
+
+**GitHub:** in GitHub, open Settings → Developer settings → OAuth Apps and create an app with the callback URL from Supabase's GitHub page. Paste its client ID and secret into that page and switch it on.
 
 ## Scripts
 
@@ -135,7 +152,7 @@ Add `--build-arg NEXT_PUBLIC_USE_MOCK=true` for a demo image that needs no backe
 | `/settings/schedules` | Scheduled research | Yes |
 | `/auth/login`, `/auth/signup`, `/auth/callback` | Supabase sign-in | No |
 
-`src/proxy.ts` (Next.js 16's name for middleware) redirects signed-out visitors from the protected routes to `/auth/login?redirect=<path>`. After sign-in, `lib/safe-redirect.ts` only follows paths on this site.
+`src/proxy.ts` (Next.js 16's name for middleware) redirects signed-out visitors from the protected routes to `/auth/login?redirect=<path>`. After sign-in, `lib/safe-redirect.ts` only follows paths on this site. With Google and GitHub, that path waits in a 10-minute cookie (`lib/social-auth.ts`) until `/auth/callback` reads it.
 
 ### Folders
 

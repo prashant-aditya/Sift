@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { AlertCircle, Check, Github, Loader2, Lock, Mail, MailCheck, X } from "lucide-react";
+import { AlertCircle, Check, Loader2, Lock, Mail, MailCheck, X } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import {
   AuthCard,
@@ -15,6 +15,7 @@ import {
   authPrimaryClass,
   authSecondaryClass,
 } from "@/components/auth/AuthLayout";
+import { SocialSignIn } from "@/components/auth/SocialSignIn";
 import { cn } from "@/lib/utils";
 
 const signupSchema = z
@@ -50,10 +51,9 @@ const STRENGTH_LABELS = ["Weak", "Fair", "Good", "Strong"] as const;
 const STRENGTH_COLORS = ["bg-destructive", "bg-warning", "bg-warning", "bg-success"] as const;
 
 export function SignupForm() {
-  const { signUp, signInWithGitHub } = useAuth();
+  const { signUp } = useAuth();
   const [serverError, setServerError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
-  const [isGitHubLoading, setIsGitHubLoading] = useState(false);
 
   const {
     register,
@@ -75,16 +75,6 @@ export function SignupForm() {
       setServerError(error.message);
     } else {
       setSuccess(true);
-    }
-  }
-
-  async function handleGitHub() {
-    setServerError(null);
-    setIsGitHubLoading(true);
-    const { error } = await signInWithGitHub();
-    if (error) {
-      setServerError(error.message);
-      setIsGitHubLoading(false);
     }
   }
 
@@ -196,19 +186,7 @@ export function SignupForm() {
 
       <AuthDivider />
 
-      <button
-        type="button"
-        className={authSecondaryClass}
-        onClick={handleGitHub}
-        disabled={isGitHubLoading || isSubmitting}
-      >
-        {isGitHubLoading ? (
-          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-        ) : (
-          <Github className="size-4" aria-hidden="true" />
-        )}
-        Continue with GitHub
-      </button>
+      <SocialSignIn disabled={isSubmitting} onError={setServerError} />
 
       <p className="mt-1 text-center text-[13px] text-muted-foreground">
         Already have an account?{" "}

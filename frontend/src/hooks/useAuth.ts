@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { User, AuthError } from "@supabase/supabase-js";
-import { createClient, isSupabaseConfigured } from "@/lib/supabase";
+import { createClient, isProviderEnabled, isSupabaseConfigured } from "@/lib/supabase";
 import { getCurrentSession, subscribeToSession } from "@/lib/auth-session";
+import { rememberAuthNext, SOCIAL_PROVIDER_NAMES, type SocialProvider } from "@/lib/social-auth";
 
 interface UseAuthReturn {
   user: User | null;
@@ -12,7 +13,8 @@ interface UseAuthReturn {
   isConfigured: boolean;
   signIn: (email: string, password: string) => Promise<{ error: AuthError | null }>;
   signUp: (email: string, password: string) => Promise<{ error: AuthError | null }>;
-  signInWithGitHub: () => Promise<{ error: AuthError | null }>;
+  /** Leaves for the provider's page; `next` is the path on this site to come back to. */
+  signInWithProvider: (provider: SocialProvider, next: string) => Promise<{ error: AuthError | null }>;
   signOut: () => Promise<void>;
 }
 
@@ -79,16 +81,24 @@ export function useAuth(): UseAuthReturn {
     [supabase],
   );
 
-  const signInWithGitHub = useCallback(async () => {
-    if (!supabase) return { error: NOT_CONFIGURED_ERROR };
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: "github",
-      options: {
-        redirectTo: `${window.location.origin}/auth/callback`,
-      },
-    });
-    return { error };
-  }, [supabase]);
+  const signInWithProvider = useCallback(
+    async (provider: SocialProvider, next: string) => {
+      if (!supabase) return { error: NOT_CONFIGURED_ERROR };
+      if (!(await isProviderEnabled(provider))) {
+        const message = `${SOCIAL_PROVIDER_NAMES[provider]} sign-in isn't available yet. Use your email and password instead.`;
+        return { error: { message, name: "AuthError", status: 0 } as AuthError };
+      }
+      rememberAuthNext(next);
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider,
+        options: {
+          redirectTo: `${window.location.origin}/auth/callback`,
+        },
+      });
+      return { error };
+    },
+    [supabase],
+  );
 
   const signOut = useCallback(async () => {
     if (!supabase) return;
@@ -103,7 +113,7 @@ export function useAuth(): UseAuthReturn {
     isConfigured: configured,
     signIn,
     signUp,
-    signInWithGitHub,
+    signInWithProvider,
     signOut,
   };
 }
