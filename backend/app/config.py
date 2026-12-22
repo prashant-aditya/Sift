@@ -52,6 +52,9 @@ class Settings(BaseSettings):
 
     # Base URL of the web app; share links point here.
     frontend_url: str = "http://localhost:3000"
+    # Other addresses whose pages may call this API from a browser (CORS), comma
+    # separated, e.g. "https://sift.vercel.app". FRONTEND_URL is always allowed.
+    allowed_origins: str = "http://localhost:3000"
     # Directory scanned for custom source plugins at startup; relative paths
     # are resolved from the backend folder.
     plugins_dir: str = "plugins"
@@ -104,6 +107,12 @@ class Settings(BaseSettings):
         # ignored instead of failing startup.
         extra="ignore",
     )
+
+    @property
+    def cors_origins(self) -> list[str]:
+        """Every address allowed to call the API from a browser, without duplicates."""
+        urls = [self.frontend_url, *self.allowed_origins.split(",")]
+        return list(dict.fromkeys(u.strip().rstrip("/") for u in urls if u.strip()))
 
 
 @lru_cache
