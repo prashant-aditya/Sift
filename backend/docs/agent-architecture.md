@@ -264,6 +264,6 @@ python -m benchmarks.agent_benchmarks all --api http://localhost:8000 --token-fi
 | `app/agents/trace.py` | Trace rows, storage, the trace response |
 | `app/agents/proactive.py`, `trending.py` | Suggestions |
 | `workers/agents.py` | `run_specialist` Celery task |
-| `tests/test_agents/` | Unit tests, including the README's named suite (`test_agent_suite.py`) |
+| `tests/test_agents/` | Unit tests, including the roadmap's named suite (`test_agent_suite.py`) |
 | `tests/test_integration/test_agents_e2e.py` | A team run on real Celery, Redis and ChromaDB |
 | `benchmarks/agent_benchmarks.py` | Latency benchmarks |

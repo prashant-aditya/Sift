@@ -16,7 +16,7 @@ class RateLimitConfig:
 
 
 DEFAULT_SOURCE_LIMITS: dict[str, RateLimitConfig] = {
-    # Per README/blueprint
+    # Per the specification (docs/SPECIFICATION.md)
     "duckduckgo": RateLimitConfig(tokens_per_second=1.0, capacity=5.0),
     "ddg": RateLimitConfig(tokens_per_second=1.0, capacity=5.0),
     "reddit": RateLimitConfig(tokens_per_second=0.5, capacity=3.0),
