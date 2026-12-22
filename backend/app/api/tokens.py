@@ -26,6 +26,9 @@ from app.observability import traced
 _ASYMMETRIC_ALGORITHMS = ("ES256", "RS256")
 _AUDIENCE = "authenticated"
 _JWKS_CACHE_SECONDS = 3600
+# The audience is checked below. Supabase tokens always expire; one that never
+# does wasn't made by Supabase.
+_DECODE_OPTIONS: Any = {"verify_aud": False, "require": ["exp"]}
 
 _jwks_clients: dict[str, PyJWKClient] = {}
 
@@ -84,7 +87,7 @@ async def decode_supabase_token(token: str) -> dict[str, Any]:
                 token,
                 secret,
                 algorithms=["HS256"],
-                options={"verify_aud": False},
+                options=_DECODE_OPTIONS,
             )
         elif alg in _ASYMMETRIC_ALGORITHMS:
             base = (settings.supabase_url or "").strip().rstrip("/")
@@ -104,7 +107,7 @@ async def decode_supabase_token(token: str) -> dict[str, Any]:
                 key.key,
                 algorithms=[alg],
                 issuer=f"{base}/auth/v1",
-                options={"verify_aud": False},
+                options=_DECODE_OPTIONS,
             )
         else:
             raise _unauthorized("Invalid token")

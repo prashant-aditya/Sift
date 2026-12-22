@@ -32,6 +32,7 @@ from app.agents.proactive import (
     analyze_user,
 )
 from app.api.dependencies import get_current_user, get_db
+from app.api.fields import SourceNames
 from app.api.routes.research import _build_orchestrator, _require_sessionmaker
 from app.db.models import Notification, ResearchSession, ResearchSuggestion, User
 from app.notifications import PROACTIVE_RESEARCH, add_notification
@@ -56,7 +57,7 @@ class SuggestionOut(BaseModel):
 
 
 class ExecuteRequest(BaseModel):
-    sources: Optional[list[str]] = Field(
+    sources: Optional[SourceNames] = Field(
         default=None, description="Source names to search. None uses all available."
     )
     depth: Literal["quick", "standard", "deep"] = "standard"

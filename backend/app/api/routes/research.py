@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.access import load_session_for
 from app.api.dependencies import get_optional_user, get_current_user
+from app.api.fields import QueryText, SourceNames
 from app.core.context_manager import ContextManager
 from app.core.orchestrator import ResearchOrchestrator
 from app.db.models import User
@@ -29,8 +30,8 @@ router = APIRouter(prefix="/api/v1", tags=["research"])
 class ResearchRequest(BaseModel):
     """Validated request body for the research endpoint."""
 
-    query: str = Field(..., min_length=3, max_length=2000)
-    sources: Optional[list[str]] = Field(
+    query: QueryText
+    sources: Optional[SourceNames] = Field(
         default=None,
         description="Source adapter names to search. None uses all available.",
     )
@@ -148,8 +149,8 @@ async def _db(request: Request) -> AsyncIterator[AsyncSession]:
 class FollowupRequest(BaseModel):
     """Validated request body for a follow-up query within a session."""
 
-    query: str = Field(..., min_length=3, max_length=2000)
-    sources: Optional[list[str]] = Field(
+    query: QueryText
+    sources: Optional[SourceNames] = Field(
         default=None,
         description="Source adapter names to search. None uses all available.",
     )
@@ -204,6 +205,11 @@ async def followup(
 
     # Owners and editors may add follow-ups; viewers only read (403).
     session, _role = await load_session_for(db, session_id, user, "editor")
+    if session.status == "archived":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This session was deleted, so it can't take follow-ups",
+        )
     # The turn, and the knowledge extracted from it, belong to the session's
     # owner, also when an editor asks.
     owner_id = session.user_id or user.id
