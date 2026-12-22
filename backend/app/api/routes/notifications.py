@@ -6,12 +6,11 @@ Responses use the frontend's ``Notification`` shape
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import desc, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,17 +33,12 @@ class NotificationOut(BaseModel):
     created_at: datetime
 
 
-async def _db(request: Request) -> AsyncIterator[AsyncSession]:
-    async for session in get_db(request):
-        yield session
-
-
 @router.get("/notifications", response_model=list[NotificationOut])
 async def list_notifications(
     unread: bool = Query(False, description="Only unread notifications."),
     limit: int = Query(50, ge=1, le=200),
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(_db),
+    db: AsyncSession = Depends(get_db),
 ) -> list[NotificationOut]:
     stmt = select(Notification).where(Notification.user_id == user.id)
     if unread:
@@ -73,7 +67,7 @@ async def list_notifications(
 async def mark_read(
     notification_id: UUID,
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(_db),
+    db: AsyncSession = Depends(get_db),
 ) -> None:
     notification = await db.get(Notification, notification_id)
     if notification is None or notification.user_id != user.id:
@@ -87,7 +81,7 @@ async def mark_read(
 @router.post("/notifications/read-all", status_code=status.HTTP_204_NO_CONTENT)
 async def mark_all_read(
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(_db),
+    db: AsyncSession = Depends(get_db),
 ) -> None:
     await db.execute(
         update(Notification)

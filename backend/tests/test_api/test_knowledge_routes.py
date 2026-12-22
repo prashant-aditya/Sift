@@ -43,7 +43,12 @@ class _Embedder:
 @pytest_asyncio.fixture
 async def env(tmp_path, monkeypatch):
     monkeypatch.setenv("SUPABASE_JWT_SECRET", SECRET)
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'k.db'}")
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{tmp_path / 'k.db'}",
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=3,
+    )
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     sm = create_sessionmaker(engine)

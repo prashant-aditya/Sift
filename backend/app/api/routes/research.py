@@ -209,6 +209,9 @@ async def followup(
     owner_id = session.user_id or user.id
 
     context = await context_manager.build_context(str(session_id), db)
+    # The research streams for up to a minute or more and opens its own
+    # sessions: don't keep a pooled connection for all of it.
+    await db.close()
     augmented_query = (
         f"Previous research context:\n{context}\n\nFollow-up question: {body.query}"
     )

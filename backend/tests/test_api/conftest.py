@@ -8,11 +8,18 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import jwt
+import pytest
 import pytest_asyncio
 from fastapi import APIRouter, FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
+import app.db.session as db_session
 from app.core.context_manager import ContextManager
 from app.db.models import Base
 from app.db.session import create_engine, create_sessionmaker
@@ -22,6 +29,30 @@ from app.sources.base import SourceAdapter, SourceResult
 from app.sources.registry import SourceRegistry
 
 JWT_SECRET = "test-secret"
+
+ONE_CONNECTION: dict[str, Any] = {
+    "pool_size": 1,
+    "max_overflow": 0,
+    "pool_timeout": 3,
+}
+
+
+@pytest.fixture(autouse=True)
+def _one_database_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give every API test a pool of one connection.
+
+    A route that holds a connection while it opens a second one works for one
+    visitor, but a burst of them uses up the pool and then every request waits
+    for the others until it times out. With one connection, such a route fails
+    its own test instead.
+    """
+
+    def create(url: str, **kwargs: Any) -> Any:
+        if ":memory:" not in url:
+            kwargs.update(ONE_CONNECTION)
+        return create_async_engine(url, **kwargs)
+
+    monkeypatch.setattr(db_session, "create_async_engine", create)
 
 
 def auth(sub: str = "owner", email: str | None = None) -> dict[str, str]:

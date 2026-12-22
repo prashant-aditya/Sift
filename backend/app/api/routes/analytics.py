@@ -12,11 +12,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from bisect import bisect_left
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from redis.asyncio import Redis
 from sqlalchemy import desc, func, select
@@ -195,11 +195,6 @@ async def breaker_states(names: list[str]) -> dict[str, BreakerState]:
             pass
 
 
-async def _db(request: Request) -> AsyncIterator[AsyncSession]:
-    async for session in get_db(request):
-        yield session
-
-
 async def _count(db: AsyncSession, stmt: Any) -> int:
     return int((await db.execute(stmt)).scalar_one() or 0)
 
@@ -207,7 +202,7 @@ async def _count(db: AsyncSession, stmt: Any) -> int:
 @router.get("/analytics", response_model=AnalyticsResponse)
 async def analytics(
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(_db),
+    db: AsyncSession = Depends(get_db),
 ) -> AnalyticsResponse:
     now = datetime.now(timezone.utc)
     starts = week_starts(now)

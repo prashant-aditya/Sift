@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import Depends, Header, HTTPException, Request, status
+from fastapi import Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -93,24 +93,34 @@ async def _get_or_create_user(
     return user
 
 
+async def _user_for_token(request: Request, token: str) -> User:
+    """The signed-in user, from a short database session of its own.
+
+    The connection goes back to the pool before the route runs. Holding it for
+    the whole request made every request need two at once, so a burst of
+    signed-in requests used up the pool and then waited for each other.
+    """
+    sm = _require_sessionmaker(request)
+    payload = await decode_supabase_token(token)
+    sub = payload.get("sub")
+    async with sm() as db:
+        user = await _get_or_create_user(
+            db=db,
+            external_id=str(sub) if sub is not None else "",
+            email=_email_claim(payload),
+        )
+    annotate_trace(user_id=str(user.id))
+    return user
+
+
 async def get_current_user(
+    request: Request,
     authorization: Optional[str] = Header(None, alias="Authorization"),
-    db: AsyncSession = Depends(get_db),
 ) -> User:
     token = _extract_bearer_token(authorization)
     if token is None:
         raise _unauthorized()
-
-    payload = await decode_supabase_token(token)
-
-    sub = payload.get("sub")
-    user = await _get_or_create_user(
-        db=db,
-        external_id=str(sub) if sub is not None else "",
-        email=_email_claim(payload),
-    )
-    annotate_trace(user_id=str(user.id))
-    return user
+    return await _user_for_token(request, token)
 
 
 async def get_optional_user(
@@ -120,17 +130,5 @@ async def get_optional_user(
     token = _extract_bearer_token(authorization)
     if token is None:
         return None
-
     # Only require DB when a token is actually provided.
-    sm = _require_sessionmaker(request)
-    async with sm() as db:
-        payload = await decode_supabase_token(token)
-
-        sub = payload.get("sub")
-        user = await _get_or_create_user(
-            db=db,
-            external_id=str(sub) if sub is not None else "",
-            email=_email_claim(payload),
-        )
-        annotate_trace(user_id=str(user.id))
-        return user
+    return await _user_for_token(request, token)

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 from uuid import UUID
@@ -79,11 +79,6 @@ def _out(row: ResearchSuggestion) -> SuggestionOut:
     )
 
 
-async def _db(request: Request) -> AsyncIterator[AsyncSession]:
-    async for session in get_db(request):
-        yield session
-
-
 async def _pending(db: AsyncSession, user_id: UUID, limit: int) -> list[SuggestionOut]:
     rows = (
         (
@@ -119,7 +114,7 @@ async def list_suggestions(
     ] = Query("pending", alias="status"),
     limit: int = Query(20, ge=1, le=100),
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(_db),
+    db: AsyncSession = Depends(get_db),
 ) -> list[SuggestionOut]:
     if status_filter == PENDING:
         return await _pending(db, user.id, limit)
@@ -137,7 +132,7 @@ async def refresh_suggestions(
     request: Request,
     limit: int = Query(20, ge=1, le=100),
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(_db),
+    db: AsyncSession = Depends(get_db),
 ) -> list[SuggestionOut]:
     """Analyse the knowledge graph now; returns the pending suggestions."""
     await analyze_user(_require_sessionmaker(request), user.id, notify=False)
@@ -150,7 +145,7 @@ async def refresh_suggestions(
 async def dismiss_suggestion(
     suggestion_id: UUID,
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(_db),
+    db: AsyncSession = Depends(get_db),
 ) -> None:
     row = await _owned(db, suggestion_id, user)
     if row.status == PENDING:
@@ -223,11 +218,13 @@ async def execute_suggestion(
     request: Request,
     body: Optional[ExecuteRequest] = None,
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(_db),
+    db: AsyncSession = Depends(get_db),
 ) -> EventSourceResponse:
     row = await _owned(db, suggestion_id, user)
     query = row.suggested_query
     title = row.title
+    # Don't keep a pooled connection while the research streams.
+    await db.close()
     sessionmaker = _require_sessionmaker(request)
     options = body or ExecuteRequest()
     orchestrator = _build_orchestrator(request, db_sessionmaker=sessionmaker)

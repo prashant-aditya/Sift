@@ -1360,12 +1360,9 @@ class ResearchOrchestrator:
         async_result = chord(header)(callback)
         annotate(header_tasks=len(header), chord_id=getattr(async_result, "id", None))
 
-        def _wait():
-            # Worst-case includes header tasks + callback; keep a generous bound.
-            return async_result.get(timeout=90)
-
         try:
-            payload: dict[str, Any] = await asyncio.to_thread(_wait)
+            # Worst-case includes header tasks + callback; keep a generous bound.
+            payload: dict[str, Any] = await _wait_for_result(async_result, timeout=90)
         except Exception as exc:
             # The callback (ingestion) failed or timed out. The search tasks
             # usually finished: use their results and ingest in-process.
@@ -1408,6 +1405,23 @@ class ResearchOrchestrator:
 
     # One source search that never raises (shared with the agent tools).
     _safe_search = staticmethod(safe_search)
+
+
+async def _wait_for_result(
+    result: Any, *, timeout: float, interval: float = 0.2
+) -> Any:
+    """A Celery task's return value, once it is ready (raises what it raised).
+
+    Asks every *interval* seconds instead of blocking in ``result.get()``: that
+    would hold a thread for the whole wait, and the pool has only a few on a
+    small server (6 on two cores).
+    """
+    deadline = time.monotonic() + timeout
+    while not await asyncio.to_thread(result.ready):
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"no result within {timeout:g} s")
+        await asyncio.sleep(interval)
+    return await asyncio.to_thread(result.get, timeout=10)
 
 
 def _header_outcomes(async_result: Any) -> list[dict[str, Any]] | None:

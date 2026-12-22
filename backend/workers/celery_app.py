@@ -9,6 +9,7 @@ from celery.schedules import crontab
 
 from app.observability import install as install_observability
 from app.observability.celery_hooks import install as install_task_tracing
+from workers.result_backend import with_polling
 
 
 def _env(name: str, default: str) -> str:
@@ -24,10 +25,14 @@ def _redis_url_fallback(default: str) -> str:
     return _env("UPSTASH_REDIS_URL", default)
 
 
+_result_backend = _env(
+    "CELERY_RESULT_BACKEND", _redis_url_fallback("redis://redis:6379/0")
+)
+
 celery_app = Celery(
     "sift",
     broker=_env("CELERY_BROKER_URL", _redis_url_fallback("redis://redis:6379/0")),
-    backend=_env("CELERY_RESULT_BACKEND", _redis_url_fallback("redis://redis:6379/0")),
+    backend=_result_backend,
     include=[
         "workers.tasks",
         "workers.callbacks",
@@ -35,6 +40,10 @@ celery_app = Celery(
         "workers.agents",
     ],
 )
+
+# Set here, not in the constructor: Celery prefers the CELERY_RESULT_BACKEND
+# variable to what the constructor is given.
+celery_app.backend_cls = with_polling(_result_backend)
 
 celery_app.conf.update(
     task_serializer="json",
