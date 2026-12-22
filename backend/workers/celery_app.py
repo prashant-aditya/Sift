@@ -62,6 +62,11 @@ celery_app.conf.update(
             "task": "workers.scheduled.run_scheduled_research",
             "schedule": crontab(hour=7, minute=0),
         },
+        # Proactive suggestions (CP-4.6.4): Mondays 06:00 UTC.
+        "proactive-analysis-weekly": {
+            "task": "workers.scheduled.analyze_knowledge_gaps",
+            "schedule": crontab(hour=6, minute=0, day_of_week=1),
+        },
     },
 )
 

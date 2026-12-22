@@ -2375,6 +2375,25 @@ Where the build differs from the plan below:
   - `GET /api/v1/sessions/{id}/turns/{turn_id}/trace` returns `{session_id, turn_id, agents_dispatched, traces}` for the owner and anyone the session is shared with, and 404 for everyone else and for turns without an agent run. `complete` now carries `turn_id` on Deep runs (sent after the turn is saved; null when signed out), and session turns carry `has_trace`. The dispatch `agent_action` event adds `kind` and `agents` (each with a reason); specialist events add `from_agent` where relevant.
   - Evaluator changes found live: the LLM judge now sees the 14 passages most relevant to the question (BM25) instead of the first 14 gathered, and the prompt defines `addresses_question` as off-topic only. Before, specialists with on-topic but thin evidence were capped at 0.35 confidence on every iteration.
   - Measured live (Gemini, 5 sources, "Compare Raft vs Paxos for leader election in practice"): 46 s end to end, two specialists in parallel (20–25 s each) and the fact-check (15 s); team confidence 0.74; trace endpoint 38 ms. The Sprint 12 target "complex query in <30 s" is not met: one specialist's 5-source search and ingestion takes 15–20 s on its own. It is measured again in Sprint 14.
+- **Proactive suggestions (Sprint 13):**
+  - `ProactiveResearchAgent` (`app/agents/proactive.py`) reads the user's knowledge graph with fixed rules and no LLM call, so a run is cheap (0.8 s live for a user with 169 entities). It finds four kinds of suggestion:
+    - **Knowledge gap:** an entity mentioned at least twice with at most one link → "Explore X". People and organizations are left out (found live: "Explore mozilla").
+    - **Stale knowledge:** a technology, library, service or protocol last researched more than 30 days ago → "Catch up on X".
+    - **Incomplete comparison:** two entities of the same kind that never shared a session and aren't linked → "Compare A and B". Deviation: they must also be alternatives to the same thing (`alternative_to`/`compared_with`) or implement the same thing. Without that rule, live data gave pairs such as "bit array and cuckoo filter".
+    - **Trending:** the Hacker News front page (Algolia API, no key) and r/programming hot posts (only with Reddit keys), matched to the user's entities by whole word, cached for an hour, and skipped quietly when unreachable. `PROACTIVE_TRENDING_ENABLED=false` turns it off.
+  - At most 11 per run (trending 2, stale 3, comparison 3, gap 3), one per topic. Deviation: suggestions live in an extra `research_suggestions` table (migration 0006) with a per-user dedupe key, so a weekly run refreshes rather than repeats. Pending suggestions that aren't chosen again expire; dismissed and executed ones never come back.
+  - Weekly job: Celery Beat `proactive-analysis-weekly`, Mondays 06:00 UTC, queues `analyze_user_knowledge` for each user active in the last 30 days (background queue, 120/150 s). Each user gets at most one notification per run, and only when something new appeared.
+  - `GET /api/v1/suggestions?status=pending|executed|dismissed|expired|all&limit=` returns suggestions with their reasoning. `POST /api/v1/suggestions/{id}/execute` (body `{sources?, depth}`) streams the same SSE as `/research`. The session is named after the suggestion and tagged `proactive`. On `complete`, the suggestion is marked executed with its session, its notifications are marked read, and a "Suggested research is ready" notification links the session. Other users' suggestions return 404.
+  - Extras: `POST /api/v1/suggestions/refresh` (analyze now; the dashboard's "Check now") and `POST /api/v1/suggestions/{id}/dismiss` (204).
+  - CP-4.6.2 and the notification endpoints in CP-4.6.3 were built in Sprint 10 (migration 0004, including `suggestion_id` and `suggestion_query`) and are ticked here.
+  - Measured live: refresh 0.8–1.8 s; a Quick run of a suggestion about 60 s end to end (same pipeline as `/research`).
+- **Model fallback (after Sprint 13):**
+  - Every model call (question split, answer, agents, entity extraction and the follow-up summary) is retried once on a fallback model when the main model fails. That covers a quota or rate limit, a server or network error, or no answer in time. Default: `nvidia/nemotron-3.5-lightning-30b-a3b` on NVIDIA's endpoint, used only when `NVIDIA_API_KEY` is set. Settings: `LLM_FALLBACK_PROVIDER` (empty = off), `LLM_FALLBACK_MODEL`, `LLM_FALLBACK_AFTER_S`.
+  - Why: Gemini's free tier failed live runs with 429 RESOURCE_EXHAUSTED and with answers that never started ("The answer gave nothing for 60s").
+  - The answer switches only before its first token: an error, or no start within `LLM_FALLBACK_AFTER_S` (20 s; without a fallback the main model keeps the full `LLM_FIRST_TOKEN_TIMEOUT_S`). The question split gets the same shorter wait. A failure after the answer has started still ends the run, because restarting would repeat text already shown.
+  - Model choice, measured on Sift's own prompts: Nemotron 3.5 Lightning (30B, 3B active) answered with its first token in 0.5 s, finished in 4–7 s, cited every source and returned valid JSON for agent judgements in 1–2 s. Qwen4 35B (3B active) was as fast for answers but slower for JSON (3–4 s). Other models on the key either couldn't turn thinking off or timed out.
+  - NVIDIA's reasoning models think before answering by default, which used up the reply budget and returned empty answers. Every NVIDIA request now sends `chat_template_kwargs` with thinking off (`NVIDIA_DISABLE_THINKING=false` to keep it).
+  - Checked live with an invalid Gemini key: a Quick and a Deep run both completed. The question split, routing, fact-check and answers all came from the fallback, with no errors. The log notes each switch ("The synthesis call failed on the main model (…); using …"), and the trace records `llm_fallback`.
 
 ---
 
@@ -2757,19 +2776,19 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Engineer | **Files:** `agents/proactive.py`, `workers/scheduled.py` (extend) | **Duration:** 3 days
 
-- [ ] **CP-4.6.1** Implement `ProactiveResearchAgent` with `analyze_knowledge_gaps()`:
+- [x] **CP-4.6.1** Implement `ProactiveResearchAgent` with `analyze_knowledge_gaps()`:
   - **Knowledge gaps:** entities with few connections → suggest exploration queries
   - **Stale knowledge:** technology entities researched >30 days ago → suggest update queries
   - **Incomplete comparisons:** researched A and B separately, never compared → suggest comparison
   - **Trending related:** HN/Reddit trending topics related to user's interests
-- [ ] **CP-4.6.2** Add `Notification` model: `type` (proactive_research, knowledge_update, contradiction_found), `title`, `body`, `suggestion_query`, `is_read`
-- [ ] **CP-4.6.3** API endpoints:
+- [x] **CP-4.6.2** Add `Notification` model: `type` (proactive_research, knowledge_update, contradiction_found), `title`, `body`, `suggestion_query`, `is_read`
+- [x] **CP-4.6.3** API endpoints:
   - `GET /api/v1/suggestions` — proactive research suggestions
   - `POST /api/v1/suggestions/{id}/execute` — run suggested research
   - `GET /api/v1/notifications` — user notifications
   - `PATCH /api/v1/notifications/{id}/read` — mark as read
-- [ ] **CP-4.6.4** Celery Beat schedule: `analyze_knowledge_gaps` weekly for each active user
-- [ ] **CP-4.6.5** Write tests: gap detection, stale detection, incomplete comparison detection
+- [x] **CP-4.6.4** Celery Beat schedule: `analyze_knowledge_gaps` weekly for each active user
+- [x] **CP-4.6.5** Write tests: gap detection, stale detection, incomplete comparison detection
 
 **Checkpoint Review:**
 - System proactively identifies knowledge gaps and stale research
@@ -2782,9 +2801,9 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Engineer | **Duration:** 2 days
 
-- [ ] **CP-4.7.1** `GET /api/v1/suggestions` — proactive suggestions with reasoning
-- [ ] **CP-4.7.2** `POST /api/v1/suggestions/{id}/execute` — run suggested research, tag session as "proactive"
-- [ ] **CP-4.7.3** Notification integration — notify user of new suggestions and completed proactive research
+- [x] **CP-4.7.1** `GET /api/v1/suggestions` — proactive suggestions with reasoning
+- [x] **CP-4.7.2** `POST /api/v1/suggestions/{id}/execute` — run suggested research, tag session as "proactive"
+- [x] **CP-4.7.3** Notification integration — notify user of new suggestions and completed proactive research
 
 **Checkpoint Review:**
 - Suggestions endpoint returns actionable items with reasoning

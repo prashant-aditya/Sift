@@ -208,7 +208,12 @@ class ResearchOrchestrator:
 
     @traced("db.persist_session", inputs=("session_id",), output=False)
     async def _persist_session(
-        self, session_id: str, *, user_id: UUID | None = None
+        self,
+        session_id: str,
+        *,
+        user_id: UUID | None = None,
+        tags: Optional[list[str]] = None,
+        name: Optional[str] = None,
     ) -> None:
         if self._db_sessionmaker is None:
             return
@@ -225,7 +230,12 @@ class ResearchOrchestrator:
                     )
                 ).scalar_one_or_none()
                 if existing is None:
-                    db.add(ResearchSession(id=sid, user_id=user_id))
+                    session = ResearchSession(
+                        id=sid, user_id=user_id, tags=list(tags or [])
+                    )
+                    if name:
+                        session.name = name[:255]
+                    db.add(session)
                     await db.commit()
                 elif user_id is not None and existing.user_id is None:
                     existing.user_id = user_id
@@ -412,11 +422,15 @@ class ResearchOrchestrator:
         depth: str = "standard",
         *,
         user_id: UUID | None = None,
+        tags: Optional[list[str]] = None,
+        session_name: Optional[str] = None,
     ) -> AsyncGenerator[dict[str, str], None]:
         """Execute the 7-step research pipeline as an SSE event stream.
 
         Yields dicts with ``event`` and ``data`` keys suitable for
-        ``sse_starlette.EventSourceResponse``.
+        ``sse_starlette.EventSourceResponse``. ``tags`` and ``session_name``
+        are set on the new session (a suggestion that was run: tagged
+        ``proactive`` and named after the suggestion).
 
         Steps
         -----
@@ -429,7 +443,9 @@ class ResearchOrchestrator:
         7. Yield completion event with ``session_id`` and citations
         """
         session_id = str(uuid.uuid4())
-        await self._persist_session(session_id, user_id=user_id)
+        await self._persist_session(
+            session_id, user_id=user_id, tags=tags, name=session_name
+        )
         async for ev in _guarded(
             self._run_pipeline(
                 session_id=session_id,

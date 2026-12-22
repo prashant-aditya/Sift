@@ -374,3 +374,47 @@ class AgentTrace(Base, TimestampMixin):
     tools_used: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     # Routing decision (coordinator), findings and errors (specialists).
     details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+
+
+class ResearchSuggestion(Base, TimestampMixin):
+    """Research the proactive agent suggests from a user's knowledge graph
+    (CP-4.6.1): a gap, stale knowledge, an unfinished comparison or a
+    trending topic. ``dedupe_key`` stops the same idea from coming back after
+    it was run or dismissed."""
+
+    __tablename__ = "research_suggestions"
+
+    id: Mapped[SAUuid] = mapped_column(SAUuid(as_uuid=True), primary_key=True)
+    user_id: Mapped[SAUuid] = mapped_column(
+        SAUuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    # knowledge_gap | stale_knowledge | incomplete_comparison | trending
+    type: Mapped[str] = mapped_column(String(32), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    reasoning: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    suggested_query: Mapped[str] = mapped_column(Text, nullable=False)
+    # pending | executed | dismissed | expired
+    status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    dedupe_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Order within the analysis run that created it (0 = most useful).
+    rank: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # Entity names, and the story behind a trending suggestion.
+    details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    # The session that running the suggestion created.
+    session_id: Mapped[Optional[SAUuid]] = mapped_column(
+        SAUuid(as_uuid=True),
+        ForeignKey("research_sessions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    executed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "dedupe_key", name="ux_research_suggestions_user_key"
+        ),
+        Index("ix_research_suggestions_user_status", "user_id", "status"),
+    )

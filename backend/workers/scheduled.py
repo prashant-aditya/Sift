@@ -1,10 +1,16 @@
-"""Scheduled research briefings (CP-3.7.2, CP-3.7.3).
+"""Scheduled research briefings (CP-3.7.2, CP-3.7.3) and the weekly
+proactive analysis (CP-4.6.4).
 
 Celery Beat runs ``run_scheduled_research`` daily at 07:00 UTC. It queues one
 ``run_schedule`` task per schedule that is due. Each run researches every
 topic with the normal pipeline, saves each answer as a session tagged
 ``scheduled``, compares the sources with the previous run, and leaves the
 user a notification saying what's new.
+
+On Mondays at 06:00 UTC, ``analyze_knowledge_gaps`` queues one
+``analyze_user_knowledge`` task per active user: the proactive agent looks
+through their knowledge graph and saves research suggestions. All of it runs
+on the ``background`` queue, away from live research.
 """
 
 from __future__ import annotations
@@ -21,6 +27,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.agents.proactive import active_user_ids, analyze_user
 from app.config import get_settings
 from app.db.models import ResearchSchedule, ResearchSession
 from app.db.session import create_engine, create_sessionmaker
@@ -249,4 +256,25 @@ def run_schedule(*, schedule_id: str, force: bool = False) -> dict[str, Any]:
                 force=force,
             )
         )
+    )
+
+
+@celery_app.task(name="workers.scheduled.analyze_knowledge_gaps")
+def analyze_knowledge_gaps() -> dict[str, Any]:
+    """Celery Beat entry point (Mondays 06:00 UTC): analyse each active user."""
+    now = datetime.now(timezone.utc)
+    ids = asyncio.run(_with_db(lambda sm: active_user_ids(sm, now)))
+    for user_id in ids:
+        analyze_user_knowledge.apply_async(kwargs={"user_id": user_id})
+    logger.info("Queued proactive analysis for %d user(s)", len(ids))
+    return {"queued": len(ids), "user_ids": ids}
+
+
+@celery_app.task(
+    name="workers.scheduled.analyze_user_knowledge", soft_time_limit=120, time_limit=150
+)
+def analyze_user_knowledge(*, user_id: str) -> dict[str, Any]:
+    """Save new suggestions for one user and notify them about the new ones."""
+    return asyncio.run(
+        _with_db(lambda sm: analyze_user(sm, UUID(user_id), notify=True))
     )

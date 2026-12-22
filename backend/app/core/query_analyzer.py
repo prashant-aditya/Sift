@@ -17,6 +17,13 @@ from google import genai
 from google.genai import types
 
 from app.config import get_settings
+from app.core.llm import (
+    LLMClient,
+    fallback_model,
+    note_fallback,
+    nvidia_options,
+    start_limit,
+)
 from app.core.llm_timeouts import within
 from app.core.prompts import DECOMPOSITION_SYSTEM_PROMPT
 from app.observability import annotate, llm_call, traced
@@ -57,6 +64,7 @@ class QueryAnalyzer:
         self._client = (
             genai.Client(api_key=self._api_key) if self._provider != "nvidia" else None
         )
+        self._fallback = fallback_model(provider=self._provider, model=self._model)
 
     @traced("decompose_query", inputs=("query",))
     async def decompose(self, query: str) -> list[str]:
@@ -71,11 +79,7 @@ class QueryAnalyzer:
             return []
 
         try:
-            raw = await within(
-                self._ask_llm(query),
-                seconds=get_settings().llm_decompose_timeout_s,
-                what="Query decomposition",
-            )
+            raw = await self._ask_with_fallback(query)
         except Exception as exc:  # noqa: BLE001 - any LLM failure is recoverable here
             # A slow or failing model shouldn't end the search: the question
             # as asked is still a good query for every source.
@@ -91,6 +95,35 @@ class QueryAnalyzer:
         sub_queries = self._parse_response(raw, original_query=query)
         annotate(sub_queries=len(sub_queries[:MAX_SUB_QUERIES]))
         return sub_queries[:MAX_SUB_QUERIES]
+
+    async def _ask_with_fallback(self, query: str) -> str:
+        """The main model's reply, or the fallback model's when that fails."""
+        limit = get_settings().llm_decompose_timeout_s
+        try:
+            return await within(
+                self._ask_llm(query),
+                seconds=start_limit(limit, self._fallback),
+                what="Query decomposition",
+            )
+        except Exception as exc:  # noqa: BLE001 - any model failure can fall back
+            fb = self._fallback
+            if fb is None:
+                raise
+            note_fallback("decompose", exc, fb)
+            client = LLMClient(
+                provider=fb.provider, api_key=fb.api_key, model=fb.model, fallback=False
+            )
+            return await within(
+                client.generate_text(
+                    system=DECOMPOSITION_SYSTEM_PROMPT,
+                    prompt=query,
+                    role="decompose",
+                    temperature=DEFAULT_TEMPERATURE,
+                    max_tokens=512,
+                ),
+                seconds=limit,
+                what="Query decomposition (fallback model)",
+            )
 
     async def _ask_llm(self, query: str) -> str:
         """Raw decomposition reply from the configured provider."""
@@ -127,6 +160,7 @@ class QueryAnalyzer:
             ],
             "temperature": DEFAULT_TEMPERATURE,
             "stream": False,
+            **nvidia_options(),
         }
 
         with llm_call(

@@ -18,6 +18,7 @@ from google import genai
 from google.genai import types
 
 from app.config import get_settings
+from app.core.llm import fallback_model, note_fallback, nvidia_options, start_limit
 from app.core.llm_timeouts import with_idle_timeout, within
 from app.core.prompts import (
     NO_SOURCES_RESPONSE,
@@ -79,6 +80,7 @@ class Synthesizer:
         self._client = (
             genai.Client(api_key=self._api_key) if self._provider != "nvidia" else None
         )
+        self._fallback = fallback_model(provider=self._provider, model=self._model)
 
     async def synthesize(
         self,
@@ -97,6 +99,11 @@ class Synthesizer:
         Yields individual string tokens as they arrive from the LLM.
         If *chunks* is empty, yields a single message explaining the lack of
         information without calling the LLM.
+
+        When the main model fails before its first token (an error, or no
+        start within ``llm_fallback_after_s``), the answer is streamed from
+        the fallback model instead. A failure after the answer has started
+        raises: restarting would repeat text the reader already has.
         """
         if not chunks:
             annotate(no_sources=True)
@@ -105,9 +112,43 @@ class Synthesizer:
 
         user_message = _build_user_message(query, chunks, notes=notes)
 
+        started = False
+        try:
+            async for t in self._stream_main(
+                user_message, temperature=temperature, max_tokens=max_tokens
+            ):
+                started = True
+                yield t
+        except Exception as exc:  # noqa: BLE001 - any model failure can fall back
+            fb = self._fallback
+            if started or fb is None:
+                raise
+            note_fallback("synthesis", exc, fb)
+            async for t in self._synthesize_via_nvidia(
+                user_message,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                model=fb.model,
+                api_key=fb.api_key,
+            ):
+                yield t
+
+    async def _stream_main(
+        self,
+        user_message: str,
+        *,
+        temperature: float,
+        max_tokens: int,
+    ) -> AsyncIterator[str]:
+        """Stream the answer from the main model."""
+        settings = get_settings()
+        first_token_s = start_limit(settings.llm_first_token_timeout_s, self._fallback)
         if self._provider == "nvidia":
             async for t in self._synthesize_via_nvidia(
-                user_message, temperature=temperature, max_tokens=max_tokens
+                user_message,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                first_token_s=first_token_s,
             ):
                 yield t
         else:
@@ -120,7 +161,6 @@ class Synthesizer:
                 temperature=temperature,
                 max_tokens=max_tokens,
             ):
-                settings = get_settings()
                 stream = await within(
                     self._client.aio.models.generate_content_stream(  # type: ignore[union-attr]
                         model=self._model,
@@ -131,13 +171,13 @@ class Synthesizer:
                             max_output_tokens=max_tokens,
                         ),
                     ),
-                    seconds=settings.llm_first_token_timeout_s,
+                    seconds=first_token_s,
                     what="Starting the answer",
                 )
 
                 async for chunk in with_idle_timeout(
                     stream,
-                    first_s=settings.llm_first_token_timeout_s,
+                    first_s=first_token_s,
                     idle_s=settings.llm_stream_idle_timeout_s,
                     what="The answer",
                 ):
@@ -150,11 +190,17 @@ class Synthesizer:
         *,
         temperature: float,
         max_tokens: int,
+        model: Optional[str] = None,
+        api_key: Optional[str] = None,
+        first_token_s: Optional[float] = None,
     ) -> AsyncIterator[str]:
+        """Stream from NVIDIA's endpoint: the main model, or the fallback
+        when *model* and *api_key* are given."""
+        model = model or self._model
         url = f"{self._nvidia_base_url}/v1/chat/completions"
-        headers = {"Authorization": f"Bearer {self._api_key}"}
+        headers = {"Authorization": f"Bearer {api_key or self._api_key}"}
         payload = {
-            "model": self._model,
+            "model": model,
             "messages": [
                 {"role": "system", "content": SYNTHESIS_SYSTEM_PROMPT},
                 {"role": "user", "content": user_message},
@@ -162,11 +208,12 @@ class Synthesizer:
             "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": True,
+            **nvidia_options(),
         }
 
         with llm_call(
             provider="nvidia",
-            model=self._model,
+            model=model,
             role="synthesis",
             messages=payload["messages"],
             temperature=temperature,
@@ -180,7 +227,7 @@ class Synthesizer:
             # gap after it.
             timeout = httpx.Timeout(
                 connect=15.0,
-                read=settings.llm_first_token_timeout_s,
+                read=first_token_s or settings.llm_first_token_timeout_s,
                 write=30.0,
                 pool=15.0,
             )
