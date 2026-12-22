@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.agents.base import model_call_timeout
 from app.agents.evaluator import AgentEvaluator
 from app.agents.react_loop import ReActLoop
 from app.agents.state import AGENT_EXPANDED_TAG, AgentEvent, AgentState
@@ -19,7 +20,9 @@ from tests.test_agents.fakes import (
     FakeMemory,
     FakeRetriever,
     FakeSynth,
+    HangingLLM,
     ScriptedLLM,
+    chunk,
     hit,
     make_env,
     make_state,
@@ -431,6 +434,45 @@ class TestTimeBudget:
         state = make_state(QUERY, max_iterations=3)
         await _run(loop, state, make_env([FakeAdapter("wikipedia", per_query=0)]))
         assert state.iteration == 3
+
+
+class TestModelCallLimits:
+    @pytest.mark.parametrize(
+        "remaining, expected",
+        [(None, 20.0), (100.0, 20.0), (8.0, 8.0), (1.0, 5.0), (-3.0, 5.0)],
+    )
+    def test_a_call_gets_the_time_left_within_limits(self, remaining, expected):
+        assert model_call_timeout(remaining) == expected
+
+    async def test_a_hung_reasoning_call_falls_back_to_the_policy(
+        self, short_model_calls
+    ):
+        llm = HangingLLM("agent_reason", agent_evaluate={"confidence": 0.9})
+        loop = _loop(llm=llm, analyzer=FakeAnalyzer(SUB_QUERIES))
+        state = make_state(LONG_QUERY)
+        events = await _run(loop, state, make_env(_sources()))
+        assert llm.calls_for("agent_reason")
+        assert _actions(events)[0] == "decompose"
+        assert _answer(events) == "The answer [1]."
+
+    async def test_no_tool_starts_once_reasoning_used_up_the_budget(self):
+        now = [0.0]
+
+        def slow_reply(_prompt: str) -> dict[str, Any]:
+            now[0] = 100.0
+            return {"action": "search", "params": {"query": "mvcc"}, "reasoning": "r"}
+
+        loop = _loop(
+            llm=ScriptedLLM(agent_reason=slow_reply),
+            time_budget_s=10,
+            clock=lambda: now[0],
+        )
+        state = make_state(QUERY)
+        state.gathered_knowledge.append(chunk(text=RELEVANT))
+        events = await _run(loop, state, make_env(_sources()))
+        assert _actions(events) == []
+        assert loop.stop_reason == "time budget reached"
+        assert _answer(events).endswith("The answer [1].")
 
 
 class TestFollowUps:

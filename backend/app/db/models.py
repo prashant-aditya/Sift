@@ -343,3 +343,34 @@ class SessionShareLink(Base, TimestampMixin):
     revoked_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+
+class AgentTrace(Base, TimestampMixin):
+    """One agent's reasoning for one answer (CP-4.5.1): every step it took,
+    why, what came back and how its confidence changed."""
+
+    __tablename__ = "agent_traces"
+
+    id: Mapped[SAUuid] = mapped_column(SAUuid(as_uuid=True), primary_key=True)
+    session_id: Mapped[SAUuid] = mapped_column(
+        SAUuid(as_uuid=True),
+        ForeignKey("research_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    turn_id: Mapped[SAUuid] = mapped_column(
+        SAUuid(as_uuid=True),
+        ForeignKey("research_turns.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    # coordinator | academic | practitioner | factcheck
+    agent_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    iterations: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, default=list, nullable=False
+    )
+    total_iterations: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    final_confidence: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    tools_used: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    # Routing decision (coordinator), findings and errors (specialists).
+    details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)

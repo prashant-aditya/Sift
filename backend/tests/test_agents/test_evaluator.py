@@ -5,6 +5,8 @@ from __future__ import annotations
 import pytest
 
 from app.agents.evaluator import (
+    JUDGE_PASSAGES,
+    evidence_for_judge,
     INSUFFICIENT_BELOW,
     SYNTHESIZE_ABOVE,
     WEIGHTS,
@@ -12,7 +14,7 @@ from app.agents.evaluator import (
     decide,
 )
 from app.agents.state import AgentState, VerificationResult
-from tests.test_agents.fakes import ScriptedLLM, chunk, make_state
+from tests.test_agents.fakes import HangingLLM, ScriptedLLM, chunk, make_state
 
 SOURCES = ("wikipedia", "arxiv", "hackernews")
 
@@ -150,6 +152,35 @@ class TestWithTheModel:
         assert call["temperature"] == 0.0
         assert "How does PostgreSQL MVCC work?" in call["prompt"]
 
+    async def test_the_model_judges_the_most_relevant_passages(self):
+        # A noisy first search, then a search that found the answer: the
+        # model must see the later passage, not only the first 14.
+        state = make_state()
+        state.gathered_knowledge.extend(
+            chunk("reddit", f"Unrelated thread number {i} about gardening tools.")
+            for i in range(20)
+        )
+        state.gathered_knowledge.append(
+            chunk(
+                "arxiv",
+                "PostgreSQL MVCC keeps row versions so readers never block writers.",
+            )
+        )
+        llm = ScriptedLLM(
+            agent_evaluate={"confidence": 0.8, "addresses_question": True}
+        )
+        await AgentEvaluator(llm).evaluate(state)
+        [call] = llm.calls_for("agent_evaluate")
+        assert "readers never block writers" in call["prompt"]
+        picked = evidence_for_judge(state)
+        assert len(picked) == JUDGE_PASSAGES
+        assert picked[0].source_name == "arxiv"
+
+    def test_small_evidence_sets_are_judged_whole(self):
+        state = make_state()
+        state.gathered_knowledge.extend(chunk(text=f"Passage {i}") for i in range(3))
+        assert evidence_for_judge(state) == state.gathered_knowledge
+
     async def test_evidence_that_misses_the_question_is_capped(self):
         llm = ScriptedLLM(
             agent_evaluate={"confidence": 0.95, "addresses_question": False}
@@ -157,6 +188,22 @@ class TestWithTheModel:
         evaluation = await AgentEvaluator(llm).evaluate(_strong())
         assert evaluation.confidence == 0.35
         assert evaluation.decision == "continue"
+
+    async def test_the_judge_is_told_thin_evidence_still_addresses_the_question(
+        self,
+    ):
+        llm = ScriptedLLM(agent_evaluate={"confidence": 0.4})
+        await AgentEvaluator(llm).evaluate(_strong())
+        system = llm.calls_for("agent_evaluate")[0]["system"]
+        assert "addresses_question: false only when" in system
+        assert "thin or shallow is\ntrue" in system
+
+    async def test_a_hung_judge_call_falls_back_to_signals(self):
+        evaluation = await AgentEvaluator(HangingLLM("agent_evaluate")).evaluate(
+            _strong(), timeout_s=0.05
+        )
+        assert evaluation.llm_confidence is None
+        assert evaluation.confidence == evaluation.heuristic
 
     async def test_model_contradictions_and_gaps_are_used(self):
         llm = ScriptedLLM(

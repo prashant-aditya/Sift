@@ -13,6 +13,7 @@ import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.agents.trace import load_turn_trace
 from app.config import get_settings
 from app.core.llm import LLMClient
 from app.core.orchestrator import ResearchOrchestrator
@@ -358,3 +359,119 @@ class TestFollowUpRuns:
         assert (
             ContextManager.follow_up_focus(many, "next") == "question 3 question 4 next"
         )
+
+
+COMPARISON = "Compare PostgreSQL MVCC vs MySQL InnoDB locking"
+
+
+async def _run_query(
+    orch: ResearchOrchestrator, query: str, **kwargs: Any
+) -> list[dict]:
+    kwargs.setdefault("depth", "deep")
+    events = [
+        {"event": ev["event"], "data": json.loads(ev["data"])}
+        async for ev in orch.research(query, **kwargs)
+    ]
+    await orch.drain_background_tasks()
+    return events
+
+
+class TestMultiAgentRuns:
+    """Sprint 12 through the orchestrator (CP-4.4.4, CP-4.5.3, CP-4.5.5)."""
+
+    async def test_comparisons_dispatch_the_team(self):
+        orch = _orchestrator()
+        events = await _run_query(orch, COMPARISON)
+        dispatch = next(
+            e["data"]
+            for e in events
+            if e["event"] == "agent_action" and e["data"].get("action") == "dispatch"
+        )
+        assert dispatch["kind"] == "comparison"
+        assert [a["agent"] for a in dispatch["agents"]] == [
+            "academic",
+            "practitioner",
+            "factcheck",
+        ]
+        speakers = {
+            e["data"].get("agent") for e in events if e["event"] in AGENT_EVENTS
+        }
+        assert {"coordinator", "academic", "practitioner", "factcheck"} <= speakers
+        complete = _complete(events)
+        assert complete["agent"]["mode"] == "multi"
+        assert complete["agent"]["agents"] == ["academic", "practitioner", "factcheck"]
+        assert complete["turn_id"] is None  # nothing is saved without a database
+        # One answer, written from every perspective.
+        assert len(orch._synthesizer.notes) == 1
+        assert "Academic agent" in orch._synthesizer.notes[0]
+        assert "Practitioner agent" in orch._synthesizer.notes[0]
+
+    async def test_the_trace_is_stored_and_complete_names_the_turn(self, db):
+        orch = _orchestrator(sm=db.sm)
+        events = await _run_query(orch, COMPARISON, user_id=db.user_id)
+        complete = _complete(events)
+        sid = UUID(complete["session_id"])
+        async with db.sm() as session:
+            turn = (
+                await session.execute(
+                    select(ResearchTurn).where(ResearchTurn.session_id == sid)
+                )
+            ).scalar_one()
+            assert complete["turn_id"] == str(turn.id)
+            trace = await load_turn_trace(session, session_id=sid, turn_id=turn.id)
+        assert trace is not None and trace.mode == "multi"
+        assert trace.route == "comparison"
+        assert [t.agent_type for t in trace.traces] == [
+            "coordinator",
+            "academic",
+            "practitioner",
+            "factcheck",
+        ]
+        coordinator = trace.traces[0]
+        assert coordinator.iterations[0].action.type == "dispatch"
+        assert all(t.total_iterations >= 1 for t in trace.traces)
+        assert turn.metrics["agent"]["mode"] == "multi"
+        assert turn.metrics["agent"]["route"] == "comparison"
+        # Complete comes only after the turn (and its trace) is saved.
+        assert _names(events)[-1] == "complete"
+
+    async def test_single_agent_runs_are_traced_too(self, db):
+        orch = _orchestrator(sm=db.sm)
+        events = await _run(orch, user_id=db.user_id)
+        complete = _complete(events)
+        assert complete["agent"]["mode"] == "single"
+        assert complete["agent"]["agents"] == ["coordinator"]
+        async with db.sm() as session:
+            trace = await load_turn_trace(
+                session,
+                session_id=UUID(complete["session_id"]),
+                turn_id=UUID(complete["turn_id"]),
+            )
+        assert trace is not None
+        assert [t.agent_type for t in trace.traces] == ["coordinator"]
+        assert [i.action.type for i in trace.traces[0].iterations] == [
+            "decompose",
+            "search",
+        ]
+
+    async def test_multi_agent_mode_can_be_switched_off(self, monkeypatch):
+        monkeypatch.setenv("AGENT_MULTI_ENABLED", "false")
+        get_settings.cache_clear()
+        complete = _complete(await _run_query(_orchestrator(), COMPARISON))
+        assert complete["agent"]["mode"] == "single"
+
+    async def test_quick_and_standard_have_no_turn_trace(self, db):
+        orch = _orchestrator(sm=db.sm)
+        events = await _run_query(
+            orch, COMPARISON, depth="standard", user_id=db.user_id
+        )
+        sid = UUID(_complete(events)["session_id"])
+        async with db.sm() as session:
+            turn = (
+                await session.execute(
+                    select(ResearchTurn).where(ResearchTurn.session_id == sid)
+                )
+            ).scalar_one()
+            assert (
+                await load_turn_trace(session, session_id=sid, turn_id=turn.id) is None
+            )

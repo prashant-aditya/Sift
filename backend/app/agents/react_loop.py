@@ -19,21 +19,25 @@ time budget runs out (CP-4.1.5).  Each stage yields ``AgentEvent``s for SSE.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
 import time
 from collections.abc import AsyncGenerator, Callable
 from typing import Any, Optional, Protocol
 
-from app.agents.base import COORDINATOR, AgentProfile
+from app.agents.base import COORDINATOR, AgentProfile, model_call_timeout
 from app.agents.evaluator import INSUFFICIENT_BELOW, AgentEvaluator, Evaluation
 from app.agents.state import (
     TOOL_ACTIONS,
     AgentEvent,
+    AgentFindings,
     AgentState,
     AgentStep,
     CompletedStep,
 )
 from app.agents.tools import (
+    VERIFY_PREFERRED_SOURCES,
     AgentToolRegistry,
     ResearchEnv,
     ToolResult,
@@ -47,6 +51,7 @@ from app.core.prompts import (
     AGENT_TOOL_DESCRIPTIONS,
 )
 from app.db.vector_store import RetrievedChunk
+from app.ingestion.chunker import Chunk
 from app.observability import annotate, span
 from app.sources.text import search_phrase
 
@@ -67,6 +72,25 @@ def gap_query(gap: str, *, max_terms: int = 4) -> str:
     text = gap.removeprefix("No evidence yet about ").strip()
     words = [w for w in text.split() if w.strip(".,;:()\"'").lower() not in _GAP_FILLER]
     return search_phrase(" ".join(words), max_terms=max_terms)
+
+
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+
+def claims_from_passages(
+    topic: str, chunks: list[Chunk], *, limit: int = 3
+) -> list[str]:
+    """Key claims without a model: the opening sentence of the passages
+    most about *topic*."""
+    claims: list[str] = []
+    for chunk in _best_passages(topic, chunks, limit=limit * 2):
+        sentence = _SENTENCE_END.split(" ".join(chunk.text.split()), maxsplit=1)[0]
+        sentence = sentence.strip()[:220]
+        if len(sentence) >= 30 and sentence not in claims:
+            claims.append(sentence)
+        if len(claims) >= limit:
+            break
+    return claims
 
 
 ACTIONS = ("decompose", "search", "refine", "verify", "expand", "recall", "synthesize")
@@ -118,20 +142,32 @@ class ReActLoop:
         self._top_k = retrieval_top_k
         self._budget = time_budget_s
         self._clock = clock
+        self._deadline: Optional[float] = None
+        #: False for specialists: they report to the coordinator, who writes.
+        self._writes_answer = True
         self.relevant: list[RetrievedChunk] = []
         #: Why the loop stopped researching.
         self.stop_reason = ""
+        #: The evaluator's last verdict (specialists report its key claims).
+        self.last_evaluation: Optional[Evaluation] = None
 
     # ------------------------------------------------------------------
     # The loop
     # ------------------------------------------------------------------
 
     async def run(
-        self, state: AgentState, env: ResearchEnv
+        self, state: AgentState, env: ResearchEnv, *, synthesize: bool = True
     ) -> AsyncGenerator[AgentEvent, None]:
+        """Research until confident or out of budget, then write the answer.
+
+        With ``synthesize=False`` (specialists) the loop only researches:
+        the coordinator writes the answer from every agent's evidence.
+        """
         agent = self._profile.agent_type
         state.agent = agent
         deadline = self._clock() + self._budget if self._budget else None
+        self._deadline = deadline
+        self._writes_answer = synthesize
 
         while not state.is_terminal and state.iteration < state.max_iterations:
             if (
@@ -144,6 +180,15 @@ class ReActLoop:
 
             state.status = "thinking"
             step = await self._reason(state, env)
+            if (
+                step.action != "synthesize"
+                and deadline is not None
+                and self._clock() >= deadline
+                and state.gathered_knowledge
+            ):
+                # The reasoning call used up the budget: don't start a tool.
+                self.stop_reason = "time budget reached"
+                break
             yield AgentEvent(
                 type="thinking",
                 data={
@@ -158,7 +203,8 @@ class ReActLoop:
                     CompletedStep(
                         iteration=state.iteration,
                         step=step,
-                        summary="The evidence answers the question; writing the answer",
+                        summary="The evidence answers the question; "
+                        + self._next_step_text(),
                         confidence_before=state.confidence,
                         confidence_after=state.confidence,
                     )
@@ -200,7 +246,7 @@ class ReActLoop:
                 state, step, result, duration_ms=duration_ms, before=before
             )
             for name in result.source_stats:
-                yield _source_event(
+                yield source_event(
                     name, env.source_stats.get(name) or result.source_stats[name]
                 )
             yield AgentEvent(
@@ -219,6 +265,7 @@ class ReActLoop:
             evaluation = await self._evaluate(state, last_iteration=last)
             state.confidence = evaluation.confidence
             state.gaps = evaluation.gaps
+            self.last_evaluation = evaluation
             done.confidence_after = evaluation.confidence
             yield AgentEvent(
                 type="evaluation",
@@ -248,12 +295,45 @@ class ReActLoop:
             confidence=state.confidence,
             stop_reason=self.stop_reason,
         )
+        if not synthesize:
+            state.status = "complete"
+            return
         async for event in self._synthesize(state):
             yield event
+
+    def findings(self, state: AgentState) -> AgentFindings:
+        """What this run found, for the coordinator (CP-4.4.5)."""
+        ev = self.last_evaluation
+        claims = list(ev.key_claims) if ev is not None else []
+        if not claims:
+            claims = claims_from_passages(state.topic, state.gathered_knowledge)
+        return AgentFindings(
+            agent=state.agent,
+            key_claims=claims[:3],
+            confidence=round(state.confidence, 3),
+            sources_used=sorted(state.source_names()),
+            contradictions_found=list(ev.contradictions) if ev is not None else [],
+            gaps_identified=list(state.gaps),
+            iterations=state.iteration,
+            stop_reason=self.stop_reason,
+        )
 
     # ------------------------------------------------------------------
     # Reason
     # ------------------------------------------------------------------
+
+    def _next_step_text(self) -> str:
+        """What happens once this agent has enough evidence."""
+        return (
+            "writing the answer"
+            if self._writes_answer
+            else "reporting to the coordinator"
+        )
+
+    def _call_timeout(self) -> float:
+        """How long the next model call may take: capped by the time left."""
+        remaining = None if self._deadline is None else self._deadline - self._clock()
+        return model_call_timeout(remaining)
 
     async def _reason(self, state: AgentState, env: ResearchEnv) -> AgentStep:
         proposed: Optional[AgentStep] = None
@@ -291,20 +371,36 @@ class ReActLoop:
             actions="\n".join(tool_lines),
             action_names=", ".join(ACTIONS),
         )
+        sources = ", ".join(env.available_sources()) or "none"
+        preferred = [n for n in env.preferred if n in env.available_sources()]
+        if preferred:
+            sources += (
+                f" (yours: {', '.join(preferred)}; used when an action names none)"
+            )
         prompt = AGENT_REASONING_USER_TEMPLATE.format(
             query=state.question_for_model(),
-            sources=", ".join(env.available_sources()) or "none",
+            sources=sources,
             state=state.summary(),
         )
+        timeout = self._call_timeout()
         with span("agent_reason", iteration=state.iteration + 1):
             try:
-                data = await self._llm.generate_json(
-                    system=system,
-                    prompt=prompt,
-                    role="agent_reason",
-                    temperature=0.2,
-                    max_tokens=500,
+                data = await asyncio.wait_for(
+                    self._llm.generate_json(
+                        system=system,
+                        prompt=prompt,
+                        role="agent_reason",
+                        temperature=0.2,
+                        max_tokens=500,
+                    ),
+                    timeout=timeout,
                 )
+            except asyncio.TimeoutError:
+                logger.warning(
+                    "Agent: reasoning call took over %.0f s; using the fixed policy",
+                    timeout,
+                )
+                return None
             except Exception:
                 logger.exception("Agent: reasoning call failed; using the fixed policy")
                 return None
@@ -357,7 +453,11 @@ class ReActLoop:
 
         if not reason:
             if not step.reasoning:
-                step.reasoning = _DEFAULT_REASONING.get(step.action, "")
+                step.reasoning = (
+                    "The evidence answers the question; " + self._next_step_text() + "."
+                    if step.action == "synthesize"
+                    else _DEFAULT_REASONING.get(step.action, "")
+                )
             return step, ""
         fallback = self._policy(state, env)
         return fallback, reason
@@ -380,9 +480,15 @@ class ReActLoop:
             queries = [str(params.get("topic") or "")]
         else:  # verify
             queries = [search_phrase(str(params.get("claim") or ""), max_terms=4)]
-        names = params.get("sources") or env.available_sources()
-        if isinstance(names, str):
-            names = [names]
+        requested = params.get("sources")
+        if isinstance(requested, str):
+            requested = [requested]
+        # The sources the tool would actually search.
+        prefer = VERIFY_PREFERRED_SOURCES if step.action == "verify" else None
+        names = [
+            a.name
+            for a in env.pick([str(n) for n in requested or []] or None, prefer=prefer)
+        ]
         return all(
             state.searched_with(str(n).lower(), str(q))
             for n in names
@@ -447,7 +553,8 @@ class ReActLoop:
             if topic and topic.lower() not in searched:
                 return step("search", f'Filling a gap: "{gap[:120]}".', queries=[topic])
         return step(
-            "synthesize", "The evidence covers the question; writing the answer."
+            "synthesize",
+            "The evidence covers the question; " + self._next_step_text() + ".",
         )
 
     # ------------------------------------------------------------------
@@ -528,7 +635,7 @@ class ReActLoop:
     async def _evaluate(self, state: AgentState, *, last_iteration: bool) -> Evaluation:
         with span("agent_evaluate", iteration=state.iteration + 1) as ev:
             evaluation = await self._evaluator.evaluate(
-                state, last_iteration=last_iteration
+                state, last_iteration=last_iteration, timeout_s=self._call_timeout()
             )
             ev.set_attr(
                 confidence=evaluation.confidence,
@@ -599,9 +706,12 @@ class ReActLoop:
         p = step.params
         if step.action in SEARCH_ACTIONS:
             requested = p.get("sources")
+            prefer = VERIFY_PREFERRED_SOURCES if step.action == "verify" else None
             names = [
                 a.name
-                for a in env.pick(requested if isinstance(requested, list) else None)
+                for a in env.pick(
+                    requested if isinstance(requested, list) else None, prefer=prefer
+                )
             ]
             data["sources"] = names
         if step.action == "search":
@@ -638,11 +748,10 @@ _DEFAULT_REASONING = {
     "verify": "Checking an important claim against primary sources.",
     "recall": "Looking for relevant past research.",
     "expand": "Researching a closely related topic.",
-    "synthesize": "The evidence answers the question; writing the answer.",
 }
 
 
-def _source_event(name: str, stats: dict[str, Any]) -> AgentEvent:
+def source_event(name: str, stats: dict[str, Any]) -> AgentEvent:
     """Running totals for one source, as the client's source indicators
     expect (one terminal event per source; later ones replace it)."""
     if not stats.get("results") and stats.get("error"):
@@ -659,4 +768,11 @@ def _source_event(name: str, stats: dict[str, Any]) -> AgentEvent:
     )
 
 
-__all__ = ["ReActLoop", "ACTIONS", "SEARCH_ACTIONS", "TOOL_ACTIONS"]
+__all__ = [
+    "ReActLoop",
+    "ACTIONS",
+    "SEARCH_ACTIONS",
+    "TOOL_ACTIONS",
+    "claims_from_passages",
+    "source_event",
+]

@@ -28,7 +28,12 @@ celery_app = Celery(
     "sift",
     broker=_env("CELERY_BROKER_URL", _redis_url_fallback("redis://redis:6379/0")),
     backend=_env("CELERY_RESULT_BACKEND", _redis_url_fallback("redis://redis:6379/0")),
-    include=["workers.tasks", "workers.callbacks", "workers.scheduled"],
+    include=[
+        "workers.tasks",
+        "workers.callbacks",
+        "workers.scheduled",
+        "workers.agents",
+    ],
 )
 
 celery_app.conf.update(
@@ -48,6 +53,8 @@ celery_app.conf.update(
         "workers.tasks.extract_knowledge": {"queue": "ingestion"},
         # Long jobs get their own queue so they never hold up a live search.
         "workers.scheduled.*": {"queue": "background"},
+        # Specialist research agents (Deep research with several agents).
+        "workers.agents.*": {"queue": "agents"},
     },
     # Celery Beat (the `beat` compose service).
     beat_schedule={

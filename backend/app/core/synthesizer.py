@@ -87,8 +87,12 @@ class Synthesizer:
         *,
         temperature: float = DEFAULT_TEMPERATURE,
         max_tokens: int = DEFAULT_MAX_TOKENS,
+        notes: str = "",
     ) -> AsyncIterator[str]:
         """Stream a cited answer token-by-token.
+
+        *notes* (multi-agent research) are added after the sources: what
+        each agent found, so the answer can attribute perspectives.
 
         Yields individual string tokens as they arrive from the LLM.
         If *chunks* is empty, yields a single message explaining the lack of
@@ -99,7 +103,7 @@ class Synthesizer:
             yield NO_SOURCES_RESPONSE
             return
 
-        user_message = _build_user_message(query, chunks)
+        user_message = _build_user_message(query, chunks, notes=notes)
 
         if self._provider == "nvidia":
             async for t in self._synthesize_via_nvidia(
@@ -264,7 +268,9 @@ def build_citation_map(chunks: list[RetrievedChunk]) -> list[CitationMapping]:
     ]
 
 
-def _build_user_message(query: str, chunks: list[RetrievedChunk]) -> str:
+def _build_user_message(
+    query: str, chunks: list[RetrievedChunk], *, notes: str = ""
+) -> str:
     """Format the user prompt with numbered source blocks."""
     source_blocks: list[str] = []
     for idx, rc in enumerate(chunks, start=1):
@@ -276,6 +282,8 @@ def _build_user_message(query: str, chunks: list[RetrievedChunk]) -> str:
         source_blocks.append(f"{header}\n{rc.chunk.text}")
 
     sources_text = "\n\n".join(source_blocks)
+    if notes.strip():
+        sources_text += "\n\n" + notes.strip()
 
     return SYNTHESIS_USER_MESSAGE_TEMPLATE.format(
         sources_text=sources_text, query=query

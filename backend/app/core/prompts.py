@@ -145,13 +145,23 @@ Reply with ONLY a compact JSON object:
  "addresses_question": true/false,
  "sources_agree": "agree" | "mixed" | "contradict",
  "contradictions": ["short description", ...],
- "gaps": ["what is still missing, as 2-6 search keywords", ...]}
+ "gaps": ["what is still missing, as 2-6 search keywords", ...],
+ "key_claims": ["one sentence the evidence clearly supports", ...]}
 
 confidence: how well the evidence answers the question (0.2 = barely,
 0.5 = partly, 0.8 = well, 0.95 = thoroughly with corroboration).
+addresses_question: false only when the evidence is about a different subject
+than the question. Evidence on the right subject that is thin or shallow is
+true, with a low confidence.
 Write each gap as keywords to search for, not a sentence: "postgresql vacuum
 write overhead", not "The evidence does not cover vacuum costs".
-Keep at most 3 gaps and 3 contradictions."""
+key_claims: the most important answers to the question that the evidence
+supports, each a self-contained sentence a reader could check.
+Keep at most 3 gaps, 3 contradictions and 3 key claims."""
+
+AGENT_EVALUATION_CLAIMS_FOCUS = """
+
+Prefer key claims about {focus}."""
 
 AGENT_EVALUATION_USER_TEMPLATE = """\
 Question: {query}
@@ -174,6 +184,36 @@ Claim: {claim}
 
 Passages:
 {passages}"""
+
+AGENT_ROUTING_SYSTEM_PROMPT = """\
+You decide who researches a question. Classify it as exactly one kind:
+
+- simple: a factual or explanatory question one researcher can answer
+  ("What is MVCC?", "How does TLS session resumption work?").
+- comparison: weighs options, trade-offs or "X vs Y"; needs both research
+  evidence and practical experience.
+- theory: about principles, proofs, models or what research shows.
+- implementation: how to build, configure, run, scale or debug something.
+
+Judge the latest question; earlier questions are context only.
+Reply with ONLY a compact JSON object:
+{"kind": "simple" | "comparison" | "theory" | "implementation",
+ "reason": "one short sentence"}"""
+
+AGENT_ROUTING_USER_TEMPLATE = """\
+Question: {question}
+
+Earlier questions in this session: {earlier}"""
+
+AGENT_PERSPECTIVES_NOTE = """\
+Research team notes (what each agent found; the sources above are their
+evidence):
+{findings}
+
+Write one answer from the sources. Where research and practice differ, say
+so and attribute each view (for example "Research papers report ..." and
+"Practitioners report ..."). Mention a claim the fact-check found
+contradicted only with that caveat. Cite sources as usual."""
 
 AGENT_INSUFFICIENT_DISCLAIMER = (
     "> **Limited evidence.** The research agent could not find enough reliable "

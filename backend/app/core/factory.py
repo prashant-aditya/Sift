@@ -23,7 +23,18 @@ from app.knowledge.updater import KnowledgeUpdater
 from app.sources.plugin_loader import build_source_registry
 
 
-def build_orchestrator(*, db_sessionmaker: Any) -> ResearchOrchestrator:
+def build_embedder() -> EmbeddingGenerator:
+    settings = get_settings()
+    return EmbeddingGenerator(
+        hf_api_token=settings.hf_api_token,
+        model_name=settings.embedding_model,
+        embedding_cache=EmbeddingCache(max_entries=10_000),
+    )
+
+
+def build_orchestrator(
+    *, db_sessionmaker: Any, embedder: EmbeddingGenerator | None = None
+) -> ResearchOrchestrator:
     """A research orchestrator that runs every step in this process.
 
     No Celery: a task waiting on its own sub-tasks can deadlock a small
@@ -31,13 +42,10 @@ def build_orchestrator(*, db_sessionmaker: Any) -> ResearchOrchestrator:
     scheduled briefing should find what's new, not repeat yesterday's answer.
     Knowledge extraction runs in-process too; call
     ``drain_background_tasks()`` before the event loop closes.
+
+    Pass *embedder* to reuse one across tasks (its model loads once).
     """
-    settings = get_settings()
-    embedder = EmbeddingGenerator(
-        hf_api_token=settings.hf_api_token,
-        model_name=settings.embedding_model,
-        embedding_cache=EmbeddingCache(max_entries=10_000),
-    )
+    embedder = embedder or build_embedder()
     return ResearchOrchestrator(
         query_analyzer=QueryAnalyzer(),
         source_registry=build_source_registry(),

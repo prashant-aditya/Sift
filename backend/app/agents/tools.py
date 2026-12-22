@@ -123,8 +123,11 @@ class ResearchEnv:
         memory: Any = None,
         user_id: Optional[UUID] = None,
         llm: Optional[_JsonLLM] = None,
+        preferred: Sequence[str] = (),
     ) -> None:
         self.session_id = session_id
+        #: A specialist's preferred sources: searched when a tool names none.
+        self.preferred = tuple(preferred)
         self._registry = source_registry
         self._ingestion = ingestion
         self._vector_store = vector_store
@@ -138,6 +141,11 @@ class ResearchEnv:
         self.results_total = 0
 
     # -- sources ---------------------------------------------------------
+
+    @property
+    def allowed_sources(self) -> list[str]:
+        """The sources the user chose (empty: any available source)."""
+        return list(self._allowed)
 
     def available_adapters(self) -> list[SourceAdapter]:
         """Sources the agent may search: the user's selection when it names
@@ -153,13 +161,17 @@ class ResearchEnv:
         return [a.name for a in self.available_adapters()]
 
     def pick(
-        self, requested: Optional[Sequence[str]] = None, *, prefer: Sequence[str] = ()
+        self,
+        requested: Optional[Sequence[str]] = None,
+        *,
+        prefer: Optional[Sequence[str]] = None,
     ) -> list[SourceAdapter]:
         """The allowed adapters named in *requested*; when none match, the
-        *prefer* ones that are allowed; failing that, every allowed one."""
+        *prefer* ones (default: this agent's preferred sources) that are
+        allowed; failing that, every allowed one."""
         allowed = self.available_adapters()
         by_name = {a.name: a for a in allowed}
-        for names in (requested or [], prefer):
+        for names in (requested or [], self.preferred if prefer is None else prefer):
             chosen = [
                 by_name[n]
                 for n in dict.fromkeys(str(x).lower() for x in names)

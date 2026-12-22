@@ -63,7 +63,7 @@ services:
         "workers.celery_app.celery_app",
         "worker",
         "-Q",
-        "search,ingestion,background",
+        "search,ingestion,background,agents",
         "--loglevel=info",
       ]
     restart: unless-stopped
