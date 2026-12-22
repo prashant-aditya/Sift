@@ -55,6 +55,9 @@ celery_app.conf.update(
     task_time_limit=20,
     task_acks_late=True,
     worker_prefetch_multiplier=1,
+    # Celery's own default is one process per CPU core. Each process loads the
+    # embedding model (up to about 0.7 GB), so a many-core PC ran out of memory.
+    worker_concurrency=int(_env("WORKER_CONCURRENCY", "4")),
     task_routes={
         "workers.tasks.search_source": {"queue": "search"},
         "workers.callbacks.process_results": {"queue": "ingestion"},
