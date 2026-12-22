@@ -10,7 +10,11 @@ every call (CP-4.2.7).
 from __future__ import annotations
 
 import asyncio
+import functools
+import importlib
+import inspect
 import logging
+import re
 import time
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
@@ -310,10 +314,17 @@ def _summarize(results_count: int, chunks: int, partial: ToolResult, what: str) 
 
 
 class AgentTool(ABC):
-    """A capability the agent can call by name."""
+    """A capability the agent can call by name.
+
+    ``name`` is what the model writes as its action; ``description`` tells
+    the model what the tool does and which params it takes. Add your own
+    with ``AGENT_EXTRA_TOOLS`` (docs/adding-agent-tools.md).
+    """
 
     name: str = ""
     description: str = ""
+    #: Shown as the step's reasoning when the model gives none.
+    default_reasoning: str = ""
 
     @abstractmethod
     async def run(
@@ -583,6 +594,79 @@ async def _judge_claim(
 
 
 # ---------------------------------------------------------------------------
+# Extra tools (AGENT_EXTRA_TOOLS)
+# ---------------------------------------------------------------------------
+
+#: The built-in tools' names.
+BUILTIN_TOOLS = ("search", "refine", "verify", "recall", "expand")
+#: Actions the loop handles itself; no tool may take these names.
+RESERVED_ACTIONS = ("decompose", "synthesize", "dispatch")
+_TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{1,31}")
+
+
+def load_tool_class(entry: str) -> type[AgentTool]:
+    """The ``AgentTool`` subclass named by *entry*
+    (``"package.module:ClassName"``). Raises when it can't be used."""
+    module_name, sep, attr = entry.strip().partition(":")
+    if not sep or not module_name or not attr:
+        raise ValueError("expected 'package.module:ClassName'")
+    module = importlib.import_module(module_name)
+    cls = getattr(module, attr, None)
+    if not (isinstance(cls, type) and issubclass(cls, AgentTool)):
+        raise TypeError(f"{attr} is not an AgentTool subclass")
+    if inspect.isabstract(cls):
+        raise TypeError(f"{attr} does not implement run()")
+    if not _TOOL_NAME.fullmatch(cls.name or ""):
+        raise ValueError(
+            f"tool name {cls.name!r} must be 2-32 lowercase letters, digits or _"
+        )
+    if not (cls.description or "").strip():
+        raise ValueError(f"tool '{cls.name}' needs a description")
+    return cls
+
+
+@functools.lru_cache(maxsize=8)
+def _tool_classes(spec: str) -> tuple[type[AgentTool], ...]:
+    """The usable classes in *spec*. Broken entries are logged once and
+    skipped, so a bad entry never stops research."""
+    taken = {*BUILTIN_TOOLS, *RESERVED_ACTIONS}
+    classes: list[type[AgentTool]] = []
+    for entry in (e.strip() for e in spec.split(",")):
+        if not entry:
+            continue
+        try:
+            cls = load_tool_class(entry)
+        except Exception as exc:
+            logger.warning("Skipping agent tool %r: %s", entry, exc)
+            continue
+        if cls.name in taken:
+            logger.warning(
+                "Skipping agent tool %r: the name '%s' is taken", entry, cls.name
+            )
+            continue
+        taken.add(cls.name)
+        classes.append(cls)
+        logger.info("Agent tool '%s' enabled (%s)", cls.name, entry)
+    return tuple(classes)
+
+
+def configured_tools(spec: Optional[str] = None) -> list[AgentTool]:
+    """New instances of the extra tools in *spec* (default: the
+    ``AGENT_EXTRA_TOOLS`` setting)."""
+    if spec is None:
+        from app.config import get_settings
+
+        spec = get_settings().agent_extra_tools
+    tools: list[AgentTool] = []
+    for cls in _tool_classes(spec or ""):
+        try:
+            tools.append(cls())
+        except Exception as exc:
+            logger.warning("Skipping agent tool '%s': %s", cls.name, exc)
+    return tools
+
+
+# ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
 
@@ -597,10 +681,17 @@ class AgentToolRegistry:
             self.register(tool)
 
     @classmethod
-    def default(cls) -> AgentToolRegistry:
-        return cls(
-            [SearchTool(), RefineTool(), VerifyTool(), RecallTool(), ExpandTool()]
-        )
+    def default(cls, extra: Optional[Sequence[AgentTool]] = None) -> AgentToolRegistry:
+        """The built-in tools, plus *extra* (default: the tools named in
+        ``AGENT_EXTRA_TOOLS``)."""
+        builtin: list[AgentTool] = [
+            SearchTool(),
+            RefineTool(),
+            VerifyTool(),
+            RecallTool(),
+            ExpandTool(),
+        ]
+        return cls([*builtin, *(configured_tools() if extra is None else extra)])
 
     def register(self, tool: AgentTool) -> None:
         if not tool.name:

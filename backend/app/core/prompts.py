@@ -112,6 +112,8 @@ How to choose:
 - Recall past research when the question builds on earlier work.
 - Expand into a closely related topic only when the results show it is
   needed to answer the question.
+- Use any other action listed above when its description fits a step the
+  question needs.
 - Choose synthesize once the evidence answers the question. You must
   synthesize when no iterations are left.
 - Never repeat a query you already ran on the same source.

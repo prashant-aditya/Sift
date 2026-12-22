@@ -775,6 +775,13 @@ data: {
 }
 ```
 
+A run that fails ends with `error` instead of `complete`. `code` is one of `model_timeout`, `model_rate_limited`, `model_unavailable`, `timeout` or `server_error`:
+
+```
+event: error
+data: {"message": "The AI model is over its usage limit right now. Please try again in a minute.", "code": "model_rate_limited", "session_id": "sess_abc123"}
+```
+
 ### Sessions
 
 | Method | Endpoint | Description |
@@ -1311,6 +1318,72 @@ Supported formats:
 
 ## 15. Agent System (Phase 4)
 
+> As built in Sprints 11–14, Deep research is run by agents. Quick and standard research keep the fixed pipeline. Full design: [docs/agent-architecture.md](backend/docs/agent-architecture.md). Adding a tool: [docs/adding-agent-tools.md](backend/docs/adding-agent-tools.md).
+
+### Phase 4 architecture (as built)
+
+```mermaid
+flowchart TB
+    UI["Frontend: reasoning panel, agent trace, suggestions"] -- "POST /research, depth=deep (SSE)" --> API["FastAPI"]
+    API --> ORCH["Research orchestrator"]
+    ORCH -- "quick / standard" --> PIPE["Fixed pipeline"]
+    ORCH -- "deep" --> COORD["Coordinator: routes the question"]
+    COORD -- "simple" --> LOOP["ReAct loop: reason, act, observe, evaluate"]
+    COORD -- "comparison / theory / how-to" --> Q[("Celery 'agents' queue")]
+    Q --> SPEC["Academic and Practitioner agents (research-only loops)"]
+    SPEC -- "events over a Redis relay" --> COORD
+    COORD --> FC["Fact-check agent: up to 3 claims in parallel"]
+    LOOP --> TOOLS
+    SPEC --> TOOLS
+    FC --> TOOLS
+    TOOLS["Tool registry: search, refine, verify, recall, expand, plus AGENT_EXTRA_TOOLS"] --> INFRA["Shared infrastructure: source adapters (safe_search), ingestion, ChromaDB, KnowledgeMemory"]
+    COORD --> SYN["Synthesizer: cited answer"]
+    COORD --> TRACE[("agent_traces: GET /sessions/{id}/turns/{turn_id}/trace")]
+    BEAT["Celery Beat, Mondays 06:00 UTC"] --> PRO["Proactive agent: gaps, stale topics, comparisons, trending"]
+    PRO --> SUG[("research_suggestions and notifications: GET /suggestions")]
+```
+
+- If Celery or Redis is down, the specialists run in the API process instead.
+- A specialist that times out is left out of the answer.
+- If both models fail, the client gets an error with a clear message.
+
+### Demo: Deep research with agents
+
+**Before you start:**
+- The stack is running (see Quick Setup).
+- `backend/.env` has a model key: `GEMINI_API_KEY`, and optionally `NVIDIA_API_KEY` for the fallback model.
+- For the UI, the frontend is running with `NEXT_PUBLIC_USE_MOCK=false`. See the frontend README.
+
+**In the app:**
+1. Sign in, choose **Deep**, and ask *"Compare Raft vs Paxos for leader election in practice"*. Turn on **Show agent reasoning**:
+   1. The coordinator assigns the Academic and Practitioner agents.
+   2. Their steps stream in.
+   3. The fact-checker checks up to three claims.
+   4. The answer is written.
+
+   On free-tier models, this takes about 50–65 s.
+2. When the answer is done, click **View agent trace**. It shows every agent's reasoning, actions, results and confidence, step by step.
+3. Ask a focused question, such as *"What is consistent hashing?"*. The coordinator answers alone, in one or two steps.
+4. Open the **Dashboard** and click **Check now** under suggestions. Sift looks for gaps, stale topics and missing comparisons in your knowledge graph. **Research now** runs a suggestion.
+
+**With curl** (`$TOKEN` is a Supabase access token):
+
+```bash
+curl -N -X POST http://localhost:8000/api/v1/research \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"query": "Compare Raft vs Paxos for leader election in practice", "depth": "deep"}'
+# agent_thinking / agent_action / agent_action_complete / agent_evaluation events,
+# then tokens, then: event: complete  {"session_id": "...", "turn_id": "...", "agent": {...}}
+
+curl -H "Authorization: Bearer $TOKEN" \
+  http://localhost:8000/api/v1/sessions/$SESSION_ID/turns/$TURN_ID/trace
+curl -X POST -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/v1/suggestions/refresh
+```
+
+**Measuring and extending:**
+- **Speed:** `python -m benchmarks.agent_benchmarks all --api http://localhost:8000 --token-file token.txt` (from `backend/`). The latest results are in the [architecture doc](backend/docs/agent-architecture.md#performance).
+- **A new tool:** for example, set `AGENT_EXTRA_TOOLS=app.agents.contrib.python_exec:PythonExecTool` and restart the API and the worker. Read the guide's safety section first.
+
 ### ReAct Research Agent (`agents/react_loop.py`)
 
 Autonomous Reason → Act → Observe loop with iteration budget.
@@ -1328,7 +1401,7 @@ class ReActLoop:
             yield AgentEvent(type="token", data={"content": token})
 ```
 
-Available agent actions: `decompose`, `search`, `refine`, `verify`, `expand`, `recall`, `synthesize`
+Available agent actions: `decompose`, `search`, `refine`, `verify`, `expand`, `recall`, `synthesize` (the coordinator also has `dispatch`; tools added with `AGENT_EXTRA_TOOLS` become actions too)
 
 ### Agent State (`agents/state.py`)
 
@@ -1357,6 +1430,7 @@ class AgentState(BaseModel):
 | `VerifyTool` | Source adapters | Cross-check a specific claim |
 | `RecallTool` | KnowledgeMemory | Check past research for context |
 | `ExpandTool` | Source adapters | Research a related topic discovered in results |
+| Your own (`AGENT_EXTRA_TOOLS`) | Anything | Added without changing agent code; example: `run_python` ([guide](backend/docs/adding-agent-tools.md)) |
 
 ### Self-Evaluation (`agents/evaluator.py`)
 
@@ -2394,6 +2468,25 @@ Where the build differs from the plan below:
   - Model choice, measured on Sift's own prompts: Nemotron 3.5 Lightning (30B, 3B active) answered with its first token in 0.5 s, finished in 4–7 s, cited every source and returned valid JSON for agent judgements in 1–2 s. Qwen4 35B (3B active) was as fast for answers but slower for JSON (3–4 s). Other models on the key either couldn't turn thinking off or timed out.
   - NVIDIA's reasoning models think before answering by default, which used up the reply budget and returned empty answers. Every NVIDIA request now sends `chat_template_kwargs` with thinking off (`NVIDIA_DISABLE_THINKING=false` to keep it).
   - Checked live with an invalid Gemini key: a Quick and a Deep run both completed. The question split, routing, fact-check and answers all came from the fallback, with no errors. The log notes each switch ("The synthesis call failed on the main model (…); using …"), and the trace records `llm_fallback`.
+- **Run results and timestamps (Sprint 14 clean-up):**
+  - Timestamps are UTC with an explicit offset (`2026-12-21T05:47:46.556143Z`). Before, they were naive (`2026-12-21T05:47:46`), and browsers read them as local time, so in IST a new session showed as "about 6 hours ago". Every timestamp column uses `UTCDateTime` (`app/db/models.py`), which stores UTC and returns aware values, including on SQLite.
+  - A failed run ends with `error {message, code, session_id}`. `message` is written for people; `code` says what happened: `model_timeout`, `model_rate_limited` (quota or 429), `model_unavailable` (any other model error), `timeout`, or `server_error`. When both the main model and the fallback fail, the message says the AI model couldn't answer instead of "Something went wrong".
+  - A first question that fails no longer leaves an empty "Untitled session": a session with no saved turn is deleted, along with its vector collection. Follow-ups never delete anything.
+  - `complete` carries `latency_ms`, the run's time end to end (it was documented but never sent).
+  - Checked live: with both model keys invalid, the run ended with `model_unavailable` and its session returned 404; a real Quick run sent `latency_ms: 26830` for a 27 s run.
+- **Agent tests, benchmarks and docs (Sprint 14):**
+  - The README's 13 named tests: 11 are in `tests/test_agents/test_agent_suite.py`; `test_proactive_finds_gaps` and `test_proactive_finds_stale` were already in `tests/test_agents/test_proactive.py`. They run against fake sources and a scripted model.
+  - Integration test: `tests/test_integration/test_agents_e2e.py` (marker `integration`) runs a comparison through the API with real Redis, a real Celery worker started in a thread (solo pool, `agents` queue) and a real ChromaDB. The model, sources and embedder are fakes. It checks that both specialists ran in the worker (not in-process), their events reached the client, the passages are in ChromaDB, and the trace endpoint returns all four agents. It needs Redis: `SIFT_INTEGRATION_REDIS_URL` or `REDIS_URL` (CI sets the latter). It uses Redis database 15 and empties it afterwards.
+  - Coverage gate: CI also runs `coverage report --include="app/agents/*" --fail-under=85`; agent code is at 99%.
+  - Benchmarks: `backend/benchmarks/agent_benchmarks.py`. The `live` mode times Deep runs through the API and breaks each down by agent step and source. The `proactive` mode seeds 100 entities in a throwaway database. Results from 21 Dec 2026 (Gemini 2.5 Flash free tier with the NVIDIA fallback, 5 live sources, 3 runs each):
+    - Simple questions: median 26.0 s, first answer token at 16.8 s. Target under 10 s: **not met**.
+    - Comparisons: median 62.3 s. Target under 30 s: **not met**.
+    - Proactive analysis of 100 entities: 0.03 s. Target under 60 s: met.
+    - The time goes on model calls (1.5–4 s each, several per step), live source searches (4–8 s per round), and the 20 s fallback wait when the main model stalls (2 of 6 specialist runs).
+    - The breakdown and ideas for speeding it up are in `backend/docs/agent-architecture.md#performance`.
+  - Docs: `backend/docs/agent-architecture.md` (for new backend engineers, with mermaid diagrams) and `backend/docs/adding-agent-tools.md`.
+  - Pluggable tools (for the guide): `AGENT_EXTRA_TOOLS` lists extra tool classes as `package.module:ClassName`, comma-separated. They're loaded at first use; broken entries are logged once and skipped. Every agent can then choose them: the reasoning prompt lists each registered tool, and the loop won't run an added tool twice with the same params. The frontend labels an added tool's steps by name ("Using run python").
+  - Example tool: `app/agents/contrib/python_exec.py` (`run_python`), off by default. It runs a short standard-library snippet in a new process (`python -I -S`, empty environment, temporary folder) with CPU, memory, file-size and process limits and a 5 s timeout. The printed output becomes a citable passage. It's **not** a security sandbox: the guide explains what it doesn't stop and how to swap in a real sandbox. Checked live: for a traffic question, the model chose `run_python` first, and the answer cited the calculation next to web sources.
 
 ---
 
@@ -2827,7 +2920,7 @@ Where the build differs from the plan below:
 
 **Owner:** Entire team | **Duration:** 2 days
 
-- [ ] **CP-4.8.1** Agent-specific tests (13+ minimum):
+- [x] **CP-4.8.1** Agent-specific tests (13+ minimum):
   | Test | Validates |
   |------|----------|
   | `test_react_loop_simple_query` | Completes in ≤3 iterations |
@@ -2843,12 +2936,12 @@ Where the build differs from the plan below:
   | `test_proactive_finds_stale` | Old technology entities trigger update suggestions |
   | `test_trace_records_all_iterations` | Trace captures every reasoning + action step |
   | `test_agent_reuses_infrastructure` | All tools route through existing components |
-- [ ] **CP-4.8.2** Integration tests (mocked LLM, real Celery/Redis/ChromaDB): full multi-agent e2e, trace stored and retrievable
-- [ ] **CP-4.8.3** Performance benchmarks:
+- [x] **CP-4.8.2** Integration tests (mocked LLM, real Celery/Redis/ChromaDB): full multi-agent e2e, trace stored and retrievable
+- [ ] **CP-4.8.3** Performance benchmarks: *(built and run; the proactive target is met, but the two latency targets are not: 26.0 s and 62.3 s medians. See the Sprint 14 notes.)*
   - Single-agent simple query: <10s
   - Multi-agent complex query: <30s
   - Proactive analysis for 100 entities: <60s
-- [ ] **CP-4.8.4** Achieve 85%+ coverage on agent code
+- [x] **CP-4.8.4** Achieve 85%+ coverage on agent code
 
 **Checkpoint Review:**
 - All agent tests pass
@@ -2860,15 +2953,15 @@ Where the build differs from the plan below:
 
 **Owner:** Backend Lead | **Duration:** 2 days
 
-- [ ] **CP-4.9.1** Write `docs/agent-architecture.md`:
+- [x] **CP-4.9.1** Write `docs/agent-architecture.md`:
   - Design philosophy (why agents over fixed orchestration)
   - ReAct loop explanation with diagrams
   - Multi-agent coordination protocol
   - Tool registry and extension guide
   - Confidence scoring algorithm
   - Proactive intelligence design
-- [ ] **CP-4.9.2** Write `docs/adding-agent-tools.md`: step-by-step guide with example (code execution tool)
-- [ ] **CP-4.9.3** Update main README with Phase 4 architecture diagram and demo instructions
+- [x] **CP-4.9.2** Write `docs/adding-agent-tools.md`: step-by-step guide with example (code execution tool)
+- [x] **CP-4.9.3** Update main README with Phase 4 architecture diagram and demo instructions
 
 **Checkpoint Review:**
 - Architecture documented for new team member onboarding
@@ -2880,14 +2973,14 @@ Where the build differs from the plan below:
 
 | # | Criteria | Status |
 |---|----------|--------|
-| 1 | All 9 goals completed and merged to `main` | [ ] |
-| 2 | Single-agent simple query <10s | [ ] |
-| 3 | Multi-agent complex query <30s | [ ] |
-| 4 | Agent trace stored, retrievable, and API-accessible | [ ] |
-| 5 | Proactive suggestions generated weekly | [ ] |
-| 6 | Agent reasoning visible via SSE events | [ ] |
-| 7 | 85%+ test coverage on agent code | [ ] |
-| 8 | Architecture documentation complete | [ ] |
+| 1 | All 9 goals completed and merged to `main` | [ ] Merge to `main` is the maintainer's; CP-4.8.3 is open (latency) |
+| 2 | Single-agent simple query <10s | [ ] Measured 26.0 s median (Sprint 14 notes) |
+| 3 | Multi-agent complex query <30s | [ ] Measured 62.3 s median (Sprint 14 notes) |
+| 4 | Agent trace stored, retrievable, and API-accessible | [x] |
+| 5 | Proactive suggestions generated weekly | [x] |
+| 6 | Agent reasoning visible via SSE events | [x] |
+| 7 | 85%+ test coverage on agent code | [x] |
+| 8 | Architecture documentation complete | [x] |
 
 **Phase 4 Deliverable:** Autonomous, multi-agent research system with self-evaluation, dynamic tool use, reasoning transparency, and proactive intelligence.
 
