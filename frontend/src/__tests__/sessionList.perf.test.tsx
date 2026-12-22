@@ -1,5 +1,5 @@
 /**
- * Day 28: the session sidebar with a very long history. The README suggests
+ * Day 28: the session sidebar with a very long history. The roadmap suggests
  * virtualizing past 100 sessions. Measured with 1,000: rendering every row
  * made filtering take 1.7 s (jsdom), so the sidebar shows the newest 100
  * matches and "Show more" adds the next 100 (results in docs/performance.md).

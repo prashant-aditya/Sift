@@ -5,7 +5,7 @@ Measured on 22 Dec 2026, after the moving background was added, against a produc
 - **Desktop:** the `--preset=desktop` setting.
 - **Phone:** Lighthouse's default, which simulates a mid-range phone on slow 4G (150 ms round trip, 1.6 Mbit/s, CPU slowed 4×).
 
-## Results against the README targets
+## Results against the roadmap targets
 
 | Metric | Target | Desktop | Phone (simulated) | Met |
 |---|---|---|---|---|

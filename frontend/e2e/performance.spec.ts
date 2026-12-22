@@ -108,7 +108,7 @@ test.describe("heavy libraries", () => {
 /**
  * Initial JavaScript of each page, gzipped: the scripts its HTML loads (not
  * the legacy `noModule` polyfills modern browsers skip, and not prefetches).
- * The README's target is 200 KB; React and Next.js alone are about 124 KB, so
+ * The roadmap's target is 200 KB; React and Next.js alone are about 124 KB, so
  * it isn't met (docs/performance.md). These budgets stop it growing.
  */
 const BUDGET_KB: Record<string, number> = {
