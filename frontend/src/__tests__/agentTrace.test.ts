@@ -135,6 +135,8 @@ describe("fetchAgentTrace", () => {
 describe("labels", () => {
   it("names the dispatch step and team runs", () => {
     expect(agentActionLabel("dispatch")).toBe("Assigning specialists");
+    expect(agentActionLabel("run_python")).toBe("Using run python");
+    expect(agentActionLabel(undefined)).toBe("Thinking");
     expect(listAgents(["academic", "practitioner", "factcheck"])).toBe("Academic, Practitioner and Fact-checker");
     expect(listAgents(["academic"])).toBe("Academic");
     expect(

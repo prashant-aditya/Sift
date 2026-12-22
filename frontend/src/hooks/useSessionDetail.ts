@@ -59,7 +59,7 @@ function buildMockTurns(sessionId: string): Turn[] {
           "1. **Quadratic complexity** — self-attention scales as O(n²) with sequence length, making long documents expensive [1]\n" +
           "2. **Memory requirements** — large models require significant GPU memory for both training and inference\n" +
           "3. **Positional encoding limitations** — standard positional encodings struggle with extrapolation to unseen sequence lengths\n" +
-          "4. **Lack of explicit reasoning** — transformers learn statistical patterns rather than logical rules [3]\n\n" +
+          "4. **Lack of explicit reasoning** — transformers learn statistical patterns rather than logical rules [2]\n\n" +
           "Research on efficient attention (Linformer, Performer, Flash Attention) attempts to address the computational bottleneck.",
         citations: MOCK_CITATIONS.slice(0, 2),
         created_at: new Date(Date.now() - 20 * 60 * 1000).toISOString(),

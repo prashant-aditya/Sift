@@ -30,6 +30,12 @@ export function AppShell({ children }: AppShellProps) {
 
   const toggleCollapsed = useCallback(() => setCollapsed((c) => !c), []);
 
+  // Fade pages in after a client-side page change, never on the first load
+  // (that would delay the first paint). Off when reduced motion is preferred.
+  const [firstPath] = useState(pathname);
+  const [navigated, setNavigated] = useState(false);
+  if (!navigated && pathname !== firstPath) setNavigated(true);
+
   const showSidebar = isAuthenticated && !authLoading && !bare;
 
   const sidebarToggle = showSidebar && collapsed ? (
@@ -54,6 +60,12 @@ export function AppShell({ children }: AppShellProps) {
 
   return (
     <div className="relative flex h-dvh overflow-hidden bg-background">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-popover focus:px-3 focus:py-2 focus:text-sm focus:text-popover-foreground focus:shadow-md focus:outline-none focus:ring-2 focus:ring-ring"
+      >
+        Skip to main content
+      </a>
       {showSidebar && (
         <aside
           className={cn(
@@ -95,7 +107,19 @@ export function AppShell({ children }: AppShellProps) {
             mobileNavSlot={mobileNav}
           />
         )}
-        <main className="flex-1 overflow-y-auto">{children}</main>
+        {/* tabIndex -1: the skip link moves focus here (screen readers start reading from it). */}
+        <main
+          // A new key per page restarts the fade (each route mounts its own page anyway).
+          key={navigated ? pathname : undefined}
+          id="main"
+          tabIndex={-1}
+          className={cn(
+            "flex-1 overflow-y-auto outline-none",
+            navigated && "motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200",
+          )}
+        >
+          {children}
+        </main>
       </div>
     </div>
   );

@@ -13,7 +13,7 @@ import { exportKnowledge } from "@/lib/download";
 import { saveResearchDefaults, useResearchDefaults } from "@/lib/preferences";
 import { useAuth } from "@/hooks/useAuth";
 import { useSources } from "@/hooks/useSources";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Segmented } from "@/components/shared/Segmented";
 import { SourceChip } from "@/components/shared/SourceChip";
 import { cn } from "@/lib/utils";
@@ -221,16 +221,13 @@ function Account() {
     return (
       <div className="flex flex-wrap items-center gap-3">
         <p className="text-sm text-muted-foreground">You&apos;re not signed in.</p>
-        <Button
-          variant="outline"
-          size="sm"
-          className="ml-auto"
-          nativeButton={false}
-          render={<Link href={ROUTES.login} />}
+        <Link
+          href={ROUTES.login}
+          className={buttonVariants({ variant: "outline", size: "sm", className: "ml-auto" })}
         >
           <LogIn aria-hidden="true" />
           Sign in
-        </Button>
+        </Link>
       </div>
     );
   }

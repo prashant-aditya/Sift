@@ -293,7 +293,7 @@ The frontend is developed independently from the backend. Where the backend isn'
   EXPOSE 3000
   CMD ["node", "server.js"]
   ```
-- [x] Add `output: 'standalone'` to `next.config.ts` (for Docker)
+- [x] Add `output: 'standalone'` to `next.config.ts` (for Docker) — since M8 only when `NEXT_OUTPUT=standalone`, which the Dockerfile sets; Vercel builds keep the default output
 - [x] Verify: `npm run build` passes cleanly
 - [x] Verify: `docker build -t sift-frontend .` succeeds
 
@@ -951,7 +951,7 @@ The frontend is developed independently from the backend. Where the backend isn'
 
 **Goal:** All frontend performance targets met. Bundle optimized.
 
-- [ ] Benchmark targets:
+- [ ] Benchmark targets (measured; not all met, see `frontend/docs/performance.md`): FCP, token lag and the 200-node graph are met; LCP, TTI and dashboard load are met on desktop but not on Lighthouse's simulated phone; the 200 KB initial JS budget is not met (about 340 KB on the home page, most of it React, Next.js, Base UI and the Supabase client):
   | Metric | Target |
   |--------|--------|
   | First Contentful Paint (FCP) | <1.5s |
@@ -961,20 +961,22 @@ The frontend is developed independently from the backend. Where the backend isn'
   | Knowledge graph (200 nodes) | <1s render |
   | Dashboard page load | <2s |
   | Initial JS bundle (gzipped) | <200KB |
-- [ ] Run Lighthouse audit on all pages
-- [ ] Optimization pass:
+- [x] Run Lighthouse audit on all pages — all 8 pages, desktop and simulated phone: desktop Performance 97–100, accessibility and best practices 100 (the knowledge graph scores 96 for best practices on a phone because of its 11 px node labels); scores per page in `frontend/docs/performance.md`
+- [x] Optimization pass:
   - Verify D3.js dynamic import (only `/knowledge`)
   - Verify Recharts dynamic import (only `/dashboard`)
   - Lazy-load `CitationSidebar` on mobile (Sheet, not always rendered)
-  - Use `next/image` for any static images
-  - Virtualize session list if >100 sessions (`react-window`)
-  - Minimize `react-markdown` plugins
-- [ ] Document results
+  - Use `next/image` for any static images — not applicable: the app has no raster images (icons are SVG components)
+  - Virtualize session list if >100 sessions (`react-window`) — deviation: the sidebar renders 100 sessions and a "Show more" button instead of a virtual list, which keeps native scrolling and find-in-page; 1,000 sessions render in about 230 ms (`sessionList.perf.test.tsx`)
+  - Minimize `react-markdown` plugins — only `remark-gfm`, and the markdown renderer now loads on demand
+- [x] Document results (`frontend/docs/performance.md`)
 
 **Checkpoint:**
-- [ ] Lighthouse Performance score ≥ 90 on home page
-- [ ] All metrics within targets (or documented with explanation)
-- [ ] No unnecessary bundles on pages that don't need them
+- [x] Lighthouse Performance score ≥ 90 on home page — on desktop (99); Lighthouse's simulated mid-range phone on slow 4G scores about 81
+- [x] All metrics within targets (or documented with explanation)
+- [x] No unnecessary bundles on pages that don't need them (`e2e/performance.spec.ts` checks the scripts each page loads)
+
+**Built (M8):** `frontend/docs/performance.md` (Lighthouse 12.8 on a production build of all 8 pages, desktop and simulated phone, with the method and the reasons behind each missed target). The answer's markdown renderer loads on demand (`research/LazyMarkdown.tsx`). The session sidebar renders 100 sessions and a "Show more" button. `e2e/performance.spec.ts`: d3 only on `/knowledge`, Recharts only on `/dashboard`, the dashboard's charts on screen within 2 s, and the initial JS of each page logged (budgets with `E2E_PROD=1`). The timing tests (`tokenLag.perf.test.tsx`, `sessionList.perf.test.tsx`) run with `npm run test:perf`, outside `npm test`, because they fail on a busy machine; CI runs them as a step that reports without failing the build.
 
 ---
 
@@ -983,33 +985,35 @@ The frontend is developed independently from the backend. Where the backend isn'
 **Goal:** WCAG AA compliance on all critical flows. Visual perfection.
 
 **Morning — Accessibility:**
-- [ ] Run `axe-core` audit on all pages (install `@axe-core/react` for dev)
-- [ ] Verify keyboard navigation on every page:
+- [x] Run `axe-core` audit on all pages (install `@axe-core/react` for dev) — deviation: `@axe-core/playwright` in `e2e/a11y.spec.ts` instead, because `@axe-core/react` doesn't support React 19. Every page, light and dark, signed in and out: zero critical or serious violations
+- [x] Verify keyboard navigation on every page (`e2e/keyboard.spec.ts`):
   - Home: Tab to toggles → Enter to submit → Tab to follow-up
   - Knowledge: Tab to graph controls → Enter to apply
   - Dashboard: Tab through cards
   - Auth: Tab through form fields → Enter to submit
-- [ ] Verify screen reader (VoiceOver):
+- [ ] Verify screen reader (VoiceOver): not run, as VoiceOver is macOS-only and this was built on Windows. The four attributes below are in place and checked by `src/__tests__/aria.test.tsx` instead:
   - Streaming text region announced with `aria-live="polite"`, `aria-atomic="false"`
   - Phase indicator announced
   - Citation links have `aria-label="Source N: <title>"`
   - Graph nodes have `aria-label` with entity name + type
-- [ ] Check color contrast: 4.5:1 for normal text, 3:1 for large text
-- [ ] Verify `prefers-reduced-motion` → all animations disabled
-- [ ] Focus trapping: modals/dialogs trap focus, closing returns focus to trigger
-- [ ] Fix all critical a11y violations
+- [x] Check color contrast: 4.5:1 for normal text, 3:1 for large text — axe's `color-contrast` rule on every page in both themes
+- [x] Verify `prefers-reduced-motion` → all animations disabled (`e2e/reduced-motion.spec.ts`: no running animations during a research run, a page change or on the dashboard; the graph lays itself out before the first paint)
+- [x] Focus trapping: modals/dialogs trap focus, closing returns focus to trigger (share dialog, agent trace, sources and entity sheets)
+- [x] Fix all critical a11y violations
 
 **Afternoon — Visual Polish:**
-- [ ] Final dark mode review across all pages
-- [ ] Smooth page transitions
-- [ ] Consistent spacing and typography
-- [ ] Toast notifications (shadcn `Sonner` or `Toast`) for: export complete, share link copied, session saved, errors
+- [x] Final dark mode review across all pages (screenshots of every view in both themes, plus axe contrast checks in both)
+- [x] Smooth page transitions (a 200 ms fade on page change, off with reduced motion)
+- [x] Consistent spacing and typography (`e2e/fonts.spec.ts`, `e2e/layout.spec.ts`)
+- [x] Toast notifications (shadcn `Sonner` or `Toast`) for: export complete, share link copied, session saved, errors
 
 **Checkpoint:**
-- [ ] Zero critical a11y violations from axe-core
-- [ ] Full flow navigable with keyboard only
-- [ ] Screen reader announces streaming text and phase changes
-- [ ] Toast notifications for key user actions
+- [x] Zero critical a11y violations from axe-core
+- [x] Full flow navigable with keyboard only
+- [ ] Screen reader announces streaming text and phase changes — the live regions are in place and unit-tested, but no screen reader was run against them
+- [x] Toast notifications for key user actions
+
+**Built (M8):** `e2e/a11y.spec.ts` (axe on every page, both themes), `e2e/keyboard.spec.ts`, `e2e/reduced-motion.spec.ts` and `src/__tests__/aria.test.tsx`. Fixed along the way: a "Skip to main content" link; the knowledge graph is one tab stop with arrow keys between entities, Enter to open and focus back on the node after Escape (it also no longer rebuilds when you select a node); the entity sheet moves focus to its title; visible focus rings on the composer, follow-up box, sign-in fields and buttons and the schedule topic field; the depth choice works with arrow keys; charts have names and keyboard hints; the "OK" sort header reads "Success"; progress is announced from one status region that stays the same from searching to "Answer ready"; focus stays among the suggestions after Dismiss; the graph lays itself out before the first paint with reduced motion. Polish: a fade on page change, and a "Saved to your library" toast with an Open link after a signed-in research.
 
 ---
 
@@ -1017,8 +1021,8 @@ The frontend is developed independently from the backend. Where the backend isn'
 
 **Goal:** Frontend is presentation-ready. Portfolio-quality screenshots and documentation.
 
-- [ ] Take screenshots of every major view (both light and dark mode):
-  - Landing page (V2Landing + glass search card)
+- [x] Take screenshots of every major view (both light and dark mode) — `frontend/docs/screenshots/`, 9 views × 2 themes:
+  - Landing page (V2Landing + glass search card) — now the redesigned landing with the research composer
   - Research in progress: streaming answer + source indicators
   - Completed research with citations sidebar
   - Agent reasoning panel (expanded)
@@ -1027,37 +1031,39 @@ The frontend is developed independently from the backend. Where the backend isn'
   - Dashboard with charts
   - Session sidebar with history
   - Auth pages
-- [ ] Update `frontend/README.md` with:
+- [x] Update `frontend/README.md` with:
   - Setup instructions (dev + production)
   - Architecture overview (pages, components, hooks, lib)
   - API contract summary
   - Design system reference (colors, fonts, spacing)
-- [ ] Record short demo (optional): screen recording of full research flow
-- [ ] Final checks:
-  - [ ] `npm run lint` — zero warnings
-  - [ ] `npm run build` — zero errors
-  - [ ] `npx vitest run` — all pass
-  - [ ] Vercel deployment green
+- [ ] Record short demo (optional): screen recording of full research flow — not done
+- [ ] Final checks (open until the Vercel deployment exists):
+  - [x] `npm run lint` — zero warnings
+  - [x] `npm run build` — zero errors
+  - [x] `npx vitest run` — all pass (216 tests; plus 117 mock and 70 live browser tests)
+  - [ ] Vercel deployment green — not deployed yet
 
 **Checkpoint:**
-- [ ] All Phase 4 exit criteria met (below)
-- [ ] Screenshots captured for portfolio
-- [ ] Frontend README comprehensive
-- [ ] Production deployment stable
+- [ ] All Phase 4 exit criteria met (below) — all but the Vercel deployment
+- [x] Screenshots captured for portfolio
+- [x] Frontend README comprehensive
+- [ ] Production deployment stable — not deployed yet
+
+**Built (M8):** `e2e/screenshots.spec.ts` (`SCREENSHOTS=1`) writes all views in both themes to `frontend/docs/screenshots/`: eight from the mock data and the session sidebar from a real backend. `frontend/README.md` rewritten: setup (mock mode, with the backend, Vercel, Docker), configuration, scripts, architecture, the API contract, the design system, testing, accessibility and performance. The frontend Docker image works again: standalone output is turned on only in the image build (it had been removed for Vercel, which broke the Dockerfile), the `NEXT_PUBLIC_*` values are build arguments, and `.env` files stay out of the image. Polish from the screenshots: entity dates read "Dec 18, 2026" and fit their boxes.
 
 ---
 
 ### Phase 4 Exit Criteria
 
-- [ ] All 6 days (Days 25–30) completed
-- [ ] Agent reasoning panel shows real-time thinking (togglable)
-- [ ] Agent trace timeline explorable post-research
-- [ ] Proactive suggestion cards actionable on dashboard
-- [ ] Lighthouse Performance ≥ 90
-- [ ] Zero critical a11y violations
-- [ ] All pages keyboard navigable
-- [ ] Screenshots and documentation complete
-- [ ] Production deployment stable on Vercel
+- [ ] All 6 days (Days 25–30) completed — Days 25–27 are complete. Still open: Day 28 the benchmark targets that aren’t met (phone LCP/TTI, 200 KB JS), Day 29 the VoiceOver checks, Day 30 the Vercel deployment and the optional demo video
+- [x] Agent reasoning panel shows real-time thinking (togglable)
+- [x] Agent trace timeline explorable post-research
+- [x] Proactive suggestion cards actionable on dashboard
+- [x] Lighthouse Performance ≥ 90 — on desktop, every page scores 97–100; Lighthouse's simulated phone on slow 4G scores 73–97 (home 81), see `frontend/docs/performance.md`
+- [x] Zero critical a11y violations
+- [x] All pages keyboard navigable
+- [x] Screenshots and documentation complete
+- [ ] Production deployment stable on Vercel — not deployed yet
 
 ---
 ---

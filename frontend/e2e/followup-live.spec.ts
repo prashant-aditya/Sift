@@ -15,6 +15,8 @@ test.beforeEach(async ({ context, baseURL }) => {
   await signApiRequests(context);
 });
 
+const BUSY = "The AI model is over its usage limit right now. Please try again in a minute.";
+
 test("a failed follow-up shows the error and retries the same question", async ({ page }) => {
   const asked: string[] = [];
   await page.route("**/research/*/followup", async (route) => {
@@ -22,7 +24,7 @@ test("a failed follow-up shows the error and retries the same question", async (
     await route.fulfill({
       status: 200,
       headers: { "content-type": "text/event-stream" },
-      body: 'event: error\ndata: {"message":"429 RESOURCE_EXHAUSTED"}\n\n',
+      body: `event: error\ndata: ${JSON.stringify({ message: BUSY, code: "model_rate_limited" })}\n\n`,
     });
   });
 
@@ -38,8 +40,9 @@ test("a failed follow-up shows the error and retries the same question", async (
 
   const alert = page.getByRole("alert").filter({ hasText: "Something went wrong" });
   await expect(alert).toBeVisible();
-  await alert.getByRole("button", { name: "Show error details" }).click();
-  await expect(alert).toContainText("429 RESOURCE_EXHAUSTED");
+  // The backend's message is the explanation; no raw details to expand.
+  await expect(alert).toContainText(BUSY);
+  await expect(alert.getByRole("button", { name: /error details/i })).toHaveCount(0);
 
   await alert.getByRole("button", { name: "Try again" }).click();
   await expect.poll(() => asked).toEqual([

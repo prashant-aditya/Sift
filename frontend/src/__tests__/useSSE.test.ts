@@ -211,4 +211,86 @@ describe("useSSE", () => {
     expect(result.current.error).toBeInstanceOf(Error);
     expect(result.current.error?.message).toContain("500");
   });
+
+  it("does not resend the request when the stream breaks after opening", async () => {
+    // The server is already running the research; a resend would start a
+    // second run, so a dropped stream is reported instead.
+    const encoder = new TextEncoder();
+    let reads = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads += 1;
+        if (reads === 1) {
+          controller.enqueue(
+            encoder.encode('event: status\ndata: {"phase":"searching"}\n\n'),
+          );
+        } else {
+          controller.error(new Error("network changed"));
+        }
+      },
+    });
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+    );
+    const onEvent = vi.fn();
+    const onClose = vi.fn();
+
+    const { result } = renderHook(() =>
+      useSSE({ url: "http://localhost:8000/api/v1/research", onEvent, onClose, maxRetries: 3 }),
+    );
+    await act(async () => {
+      result.current.start();
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(onEvent).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(result.current.error?.message).toBe("network changed");
+  });
+
+  it("does not retry a 4xx response", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(null, { status: 401, statusText: "Unauthorized" }),
+    );
+    const onClose = vi.fn();
+
+    const { result } = renderHook(() =>
+      useSSE({ url: "http://localhost:8000/api/v1/research", onEvent: vi.fn(), onClose, maxRetries: 3 }),
+    );
+    await act(async () => {
+      result.current.start();
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(result.current.error?.message).toContain("401");
+  });
+
+  it("retries a connection that fails before opening", async () => {
+    const events = [{ event: "status", data: JSON.stringify({ phase: "searching" }) }];
+    globalThis.fetch = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Network failure"))
+      .mockResolvedValueOnce(
+        new Response(createSSEStream(events), {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+      );
+    const onEvent = vi.fn();
+
+    const { result } = renderHook(() =>
+      useSSE({ url: "http://localhost:8000/api/v1/research", onEvent, maxRetries: 1 }),
+    );
+    await act(async () => {
+      result.current.start();
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    expect(onEvent).toHaveBeenCalledTimes(1);
+    expect(result.current.error).toBeNull();
+  });
 });

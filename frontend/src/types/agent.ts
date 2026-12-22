@@ -18,7 +18,9 @@ export type AgentActionType =
   | "refine"
   | "verify"
   | "expand"
-  | "recall";
+  | "recall"
+  // A tool added on the server with AGENT_EXTRA_TOOLS (e.g. "run_python").
+  | (string & {});
 
 interface AgentEventBase {
   agent: AgentType;

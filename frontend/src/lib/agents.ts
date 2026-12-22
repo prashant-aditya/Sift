@@ -69,8 +69,11 @@ const ACTION_LABELS: Record<string, string> = {
   synthesize: "Writing the answer",
 };
 
+/** A step's label. A tool added on the server (AGENT_EXTRA_TOOLS) is shown
+ *  by name: "run_python" becomes "Using run python". */
 export function agentActionLabel(action: string | undefined): string {
-  return ACTION_LABELS[action ?? ""] ?? "Thinking";
+  if (!action) return "Thinking";
+  return ACTION_LABELS[action] ?? `Using ${action.replace(/_/g, " ")}`;
 }
 
 const ROUTE_LABELS: Record<string, string> = {

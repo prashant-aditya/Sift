@@ -4,7 +4,6 @@ import { useState, useCallback, useMemo } from "react";
 import {
   AlertTriangle,
   ArrowRight,
-  ChevronDown,
   PanelRight,
   Plus,
   RefreshCw,
@@ -14,11 +13,6 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/shared/EmptyState";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
 import {
   Sheet,
   SheetContent,
@@ -107,8 +101,8 @@ function NoResultsState({ onRetry }: { onRetry?: () => void }) {
   );
 }
 
-/** A failed run, with its details and an optional retry. Also used for
- * follow-ups on the session page. */
+/** A failed run: what went wrong, in the reader's words, and an optional
+ * retry. Also used for follow-ups on the session page. */
 export function ResearchErrorState({
   error,
   onRetry,
@@ -116,8 +110,6 @@ export function ResearchErrorState({
   error: string;
   onRetry?: () => void;
 }) {
-  const [detailsOpen, setDetailsOpen] = useState(false);
-
   return (
     <div
       role="alert"
@@ -131,33 +123,8 @@ export function ResearchErrorState({
       </div>
       <h2 className="text-lg font-semibold">Something went wrong</h2>
       <p className="mt-2 max-w-md text-sm text-muted-foreground">
-        An error occurred while processing your research query. Please try
-        again.
+        {error || "The research didn't finish. Please try again."}
       </p>
-
-      <Collapsible open={detailsOpen} onOpenChange={setDetailsOpen}>
-        <CollapsibleTrigger
-          className={cn(
-            "mt-3 inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-xs text-muted-foreground",
-            "hover:bg-accent hover:text-accent-foreground transition-colors motion-reduce:transition-none",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          )}
-        >
-          <ChevronDown
-            className={cn(
-              "size-3 transition-transform motion-reduce:transition-none",
-              detailsOpen && "rotate-180",
-            )}
-            aria-hidden="true"
-          />
-          {detailsOpen ? "Hide" : "Show"} error details
-        </CollapsibleTrigger>
-        <CollapsibleContent>
-          <pre className="mt-2 max-w-md overflow-x-auto rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-left text-xs text-destructive">
-            {error}
-          </pre>
-        </CollapsibleContent>
-      </Collapsible>
 
       {onRetry && (
         <Button

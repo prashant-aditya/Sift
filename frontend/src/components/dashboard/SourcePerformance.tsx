@@ -193,7 +193,7 @@ export function SourcePerformance({ data }: Props) {
             <thead>
               <tr>
                 <SortHeader label="Source" column="source" {...{ sortKey, sortDir, onSort }} />
-                <SortHeader label="OK" column="success" align="right" {...{ sortKey, sortDir, onSort }} />
+                <SortHeader label="Success" column="success" align="right" {...{ sortKey, sortDir, onSort }} />
                 <SortHeader label="Time" column="latency" align="right" {...{ sortKey, sortDir, onSort }} />
               </tr>
             </thead>

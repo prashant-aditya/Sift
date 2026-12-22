@@ -28,6 +28,9 @@ import { ROUTES } from "@/lib/constants";
 import { EmptyState } from "@/components/shared/EmptyState";
 import type { Session } from "@/types/session";
 
+/** Sessions shown at first, and added by each "Show more". */
+const PAGE_SIZE = 100;
+
 interface DateGroup {
   label: string;
   sessions: Session[];
@@ -81,14 +84,21 @@ export function SessionSidebar({
   className,
 }: SessionSidebarProps) {
   const [search, setSearch] = useState("");
+  const [limit, setLimit] = useState(PAGE_SIZE);
 
   const filtered = useMemo(() => {
-    if (!search.trim()) return sessions;
-    const q = search.toLowerCase();
-    return sessions.filter((s) => s.title.toLowerCase().includes(q));
+    const q = search.trim().toLowerCase();
+    const matches = q ? sessions.filter((s) => s.title.toLowerCase().includes(q)) : sessions;
+    return [...matches].sort(
+      (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
+    );
   }, [sessions, search]);
 
-  const groups = useMemo(() => groupSessionsByDate(filtered), [filtered]);
+  // Long histories: the newest PAGE_SIZE rows, more on request. Rendering a
+  // thousand rows made typing in the filter slow; the Library lists them all.
+  const shown = useMemo(() => filtered.slice(0, limit), [filtered, limit]);
+  const groups = useMemo(() => groupSessionsByDate(shown), [shown]);
+  const hidden = filtered.length - shown.length;
 
   return (
     <nav
@@ -100,7 +110,10 @@ export function SessionSidebar({
         <Input
           placeholder="Search sessions"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setLimit(PAGE_SIZE);
+          }}
           className="h-[30px] rounded-[10px] border-border bg-surface-2 pl-8 text-[12px]"
           aria-label="Filter sessions"
         />
@@ -144,6 +157,15 @@ export function SessionSidebar({
                 </ul>
               </div>
             ))
+          )}
+          {!isLoading && hidden > 0 && (
+            <button
+              type="button"
+              onClick={() => setLimit((n) => n + PAGE_SIZE)}
+              className="mx-2.5 mt-1 rounded-md px-1 py-1 text-left text-[12px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Show {Math.min(hidden, PAGE_SIZE)} more ({hidden} not shown)
+            </button>
           )}
         </div>
       </ScrollArea>

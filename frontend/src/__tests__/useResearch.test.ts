@@ -1,13 +1,17 @@
 import { renderHook, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { useResearch } from "@/hooks/useResearch";
+import { CONNECTION_LOST_MESSAGE, useResearch } from "@/hooks/useResearch";
 
 vi.mock("@/lib/mock-sse", () => ({
   shouldUseMock: () => false,
   createMockResponse: vi.fn(),
 }));
 
-function createSSEStream(events: Array<{ event: string; data: string }>) {
+// `open` leaves the stream running, for checks made mid-run.
+function createSSEStream(
+  events: Array<{ event: string; data: string }>,
+  { open = false } = {},
+) {
   const encoder = new TextEncoder();
   const chunks = events
     .map((e) => `event: ${e.event}\ndata: ${e.data}\n\n`)
@@ -16,7 +20,7 @@ function createSSEStream(events: Array<{ event: string; data: string }>) {
   return new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(encoder.encode(chunks));
-      controller.close();
+      if (!open) controller.close();
     },
   });
 }
@@ -366,6 +370,42 @@ describe("useResearch source pills settle when the stream ends", () => {
       result.current.sourceStatuses.every((s) => s.status === "skipped"),
     ).toBe(true);
   });
+
+  it("reports a stream that closes before the answer finished", async () => {
+    const result = await run([
+      { event: "status", data: JSON.stringify({ phase: "synthesizing" }) },
+      { event: "token", data: JSON.stringify({ content: "Half an " }) },
+    ]);
+    expect(result.current.phase).toBe("error");
+    expect(result.current.error).toBe(CONNECTION_LOST_MESSAGE);
+    expect(result.current.isStreaming).toBe(false);
+    expect(
+      result.current.sourceStatuses.every((s) => s.status === "skipped"),
+    ).toBe(true);
+  });
+
+  it("keeps the backend's explanation from an error event", async () => {
+    const message =
+      "The AI model is over its usage limit right now. Please try again in a minute.";
+    const result = await run([
+      { event: "status", data: JSON.stringify({ phase: "synthesizing" }) },
+      {
+        event: "error",
+        data: JSON.stringify({ message, code: "model_rate_limited" }),
+      },
+    ]);
+    expect(result.current.phase).toBe("error");
+    expect(result.current.error).toBe(message);
+  });
+
+  it("does not turn a finished answer into an error when the stream closes", async () => {
+    const result = await run([
+      { event: "token", data: JSON.stringify({ content: "Done." }) },
+      complete,
+    ]);
+    expect(result.current.phase).toBe("complete");
+    expect(result.current.error).toBeNull();
+  });
 });
 
 describe("settlePendingSources", () => {
@@ -393,9 +433,12 @@ describe("useResearch: Deep research (the agent)", () => {
 
   const sse = (event: string, data: unknown) => ({ event, data: JSON.stringify(data) });
 
-  async function deepRun(events: Array<{ event: string; data: string }>) {
+  async function deepRun(
+    events: Array<{ event: string; data: string }>,
+    { open = false } = {},
+  ) {
     globalThis.fetch = vi.fn().mockResolvedValue(
-      new Response(createSSEStream(events), {
+      new Response(createSSEStream(events, { open }), {
         status: 200,
         headers: { "Content-Type": "text/event-stream" },
       }),
@@ -474,7 +517,7 @@ describe("useResearch: Deep research (the agent)", () => {
       sse("status", { phase: "planning", session_id: "s1" }),
       sse("agent_action", { agent: "coordinator", iteration: 1, action: "search", sources: ["arxiv", "Wikipedia"] }),
       sse("status", { phase: "searching", sources_active: 3 }),
-    ]);
+    ], { open: true });
     const byName = Object.fromEntries(result.current.sourceStatuses.map((s) => [s.name, s.status]));
     expect(byName).toEqual({ wikipedia: "searching", arxiv: "searching", reddit: "waiting" });
   });

@@ -85,7 +85,19 @@ export function ResearchComposer({
   const [touched, setTouched] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const depthRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const hintId = useId();
+
+  // Radio group: one tab stop (the selected depth); arrow keys move the choice.
+  const onDepthKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const step =
+      e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const next = (index + step + DEPTHS.length) % DEPTHS.length;
+    setDepth(DEPTHS[next].value);
+    depthRefs.current[next]?.focus();
+  };
 
   const trimmed = query.trim();
   const tooShort = trimmed.length > 0 && trimmed.length < MIN_QUERY_CHARS;
@@ -144,7 +156,9 @@ export function ResearchComposer({
       onSubmit={handleSubmit}
       className={cn("flex w-full flex-col gap-3.5", className)}
     >
-      <div className="glass-panel flex flex-col gap-3.5 p-4 text-left">
+      {/* The question box has no outline of its own: the panel shows focus (an
+          outline, so the panel's glass shadow stays). */}
+      <div className="glass-panel flex flex-col gap-3.5 p-4 text-left has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring">
         <label className="flex items-start gap-3 px-1 pt-1.5">
           <Search className="mt-1 size-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
           <textarea
@@ -168,14 +182,19 @@ export function ResearchComposer({
             aria-label="Research depth"
             className="inline-flex gap-0.5 rounded-full border border-border bg-foreground/[0.04] p-[3px]"
           >
-            {DEPTHS.map((d) => (
+            {DEPTHS.map((d, i) => (
               <button
                 key={d.value}
+                ref={(el) => {
+                  depthRefs.current[i] = el;
+                }}
                 type="button"
                 role="radio"
                 aria-checked={depth === d.value}
+                tabIndex={depth === d.value ? 0 : -1}
                 title={d.hint}
                 onClick={() => setDepth(d.value)}
+                onKeyDown={(e) => onDepthKeyDown(e, i)}
                 disabled={isStreaming}
                 className={cn(
                   "h-7 rounded-full px-3 text-xs font-medium transition-colors",

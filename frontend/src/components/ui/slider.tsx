@@ -32,7 +32,9 @@ function Slider({
       value={value}
       min={min}
       max={max}
-      thumbAlignment="edge"
+      // Edge-aligned thumbs without Base UI's pre-hydration <script>, which
+      // React 19 flags when the slider is created on the client.
+      thumbAlignment="edge-client-only"
       {...props}
     >
       <SliderPrimitive.Control className="relative flex w-full touch-none items-center select-none data-disabled:opacity-50 data-vertical:h-full data-vertical:min-h-40 data-vertical:w-auto data-vertical:flex-col">

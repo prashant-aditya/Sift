@@ -11,13 +11,17 @@ import {
   History,
   Route,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
 import type { ResearchPhase } from "@/types/research";
 import type { LucideIcon } from "lucide-react";
 
 interface PhaseIndicatorProps {
   phase: ResearchPhase;
   sourcesActive?: number;
+  /**
+   * Be a live region (default). Off when the parent keeps its own live region
+   * around this, so screen readers hear each phase once.
+   */
+  announce?: boolean;
 }
 
 interface PhaseConfig {
@@ -54,29 +58,33 @@ function getPhaseConfig(
   return config;
 }
 
-export function PhaseIndicator({ phase, sourcesActive }: PhaseIndicatorProps) {
+export function PhaseIndicator({ phase, sourcesActive, announce = true }: PhaseIndicatorProps) {
   const config = getPhaseConfig(phase, sourcesActive);
 
   if (!config) return null;
 
   const Icon = config.icon;
 
+  // The live region stays mounted while the phase changes (screen readers
+  // announce changes to an existing region, not a newly inserted one); only
+  // the inner row is replaced, to fade it in.
   return (
     <div
-      key={phase}
-      role="status"
-      aria-live="polite"
-      aria-atomic="true"
-      className={cn(
-        "flex items-center gap-2 text-sm font-medium text-orchid",
-        "animate-in fade-in duration-200 motion-reduce:animate-none",
-      )}
+      role={announce ? "status" : undefined}
+      aria-live={announce ? "polite" : undefined}
+      aria-atomic={announce ? "true" : undefined}
+      className="text-sm font-medium text-orchid"
     >
-      <Icon
-        className="size-4 animate-pulse motion-reduce:animate-none"
-        aria-hidden="true"
-      />
-      <span>{config.label}</span>
+      <span
+        key={phase}
+        className="flex items-center gap-2 animate-in fade-in duration-200 motion-reduce:animate-none"
+      >
+        <Icon
+          className="size-4 animate-pulse motion-reduce:animate-none"
+          aria-hidden="true"
+        />
+        <span>{config.label}</span>
+      </span>
     </div>
   );
 }

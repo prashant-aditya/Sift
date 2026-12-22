@@ -47,6 +47,11 @@ export function useSSE(options: UseSSEOptions): UseSSEReturn {
     const maxRetries = optionsRef.current.maxRetries ?? DEFAULT_MAX_RETRIES;
     const controller = new AbortController();
     abortRef.current = controller;
+    // Once the stream is open the server is already running the request:
+    // sending it again would start a second run, so only earlier failures
+    // are retried.
+    let opened = false;
+    let status = 0;
 
     try {
       setError(null);
@@ -73,6 +78,7 @@ export function useSSE(options: UseSSEOptions): UseSSEReturn {
       }
 
       if (!res.ok) {
+        status = res.status;
         throw new Error(
           `SSE connection failed: ${res.status} ${res.statusText}`,
         );
@@ -83,7 +89,7 @@ export function useSSE(options: UseSSEOptions): UseSSEReturn {
       }
 
       setIsConnected(true);
-      retryCountRef.current = 0;
+      opened = true;
       onOpen?.();
 
       const stream = res.body
@@ -117,7 +123,9 @@ export function useSSE(options: UseSSEOptions): UseSSEReturn {
 
       setIsConnected(false);
 
-      if (retryCountRef.current < maxRetries) {
+      // A 4xx (signed out, bad request) won't change on a retry.
+      const retryable = !opened && !(status >= 400 && status < 500);
+      if (retryable && retryCountRef.current < maxRetries) {
         retryCountRef.current++;
         const delay = Math.min(1000 * 2 ** retryCountRef.current, 10_000);
         await new Promise((r) => setTimeout(r, delay));

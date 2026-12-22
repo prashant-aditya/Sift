@@ -47,6 +47,8 @@ export function FollowUpInput({
     <div
       className={cn(
         "flex items-center gap-2 rounded-[18px] border bg-card p-2 pl-3 shadow-[0_12px_40px_-12px_rgba(0,0,0,0.55)]",
+        // The input has no ring of its own; the box shows focus (an outline keeps the shadow).
+        "has-[input:focus-visible]:border-ring has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-ring",
         isDisabled && "opacity-60",
       )}
       data-session-id={sessionId}

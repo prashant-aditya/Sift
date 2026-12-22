@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink, History } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,13 +19,13 @@ import { EmptyState } from "@/components/shared/EmptyState";
 import { ApiError } from "@/lib/api";
 import { ENTITY_TYPE_COLORS, ROUTES } from "@/lib/constants";
 import { fetchEntityDetail } from "@/lib/knowledge";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import type { Entity, EntityDetailResponse, GraphData } from "@/types/knowledge";
 
-function formatDate(iso: string, withTime = true) {
+/** "Dec 18, 2026", as elsewhere in the app (a full date-time wrapped in the stats grid). */
+function formatDay(iso: string) {
   const d = new Date(iso);
-  if (Number.isNaN(d.valueOf())) return iso;
-  return withTime ? d.toLocaleString() : d.toLocaleDateString();
+  return Number.isNaN(d.valueOf()) ? iso : formatDate(d);
 }
 
 function neighbours(graph: GraphData, entityId: string): Entity[] {
@@ -50,15 +50,21 @@ export function EntityDetail({
   onOpenChange,
   graph,
   onSelectRelatedEntity,
+  onClosed,
 }: {
   entity: Entity | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   graph: GraphData | null;
   onSelectRelatedEntity: (entity: Entity) => void;
+  /** After the sheet has closed (its exit animation done). */
+  onClosed?: () => void;
 }) {
   const router = useRouter();
   const [state, setState] = useState<DetailState>({ status: "idle" });
+  // Focus the title when the sheet opens. The default (the first link) is
+  // replaced while the details load, which left focus outside the sheet.
+  const titleRef = useRef<HTMLHeadingElement>(null);
 
   const typeMeta = entity ? ENTITY_TYPE_COLORS[entity.type] : undefined;
 
@@ -95,12 +101,18 @@ export function EntityDetail({
   const aliases = shown?.aliases ?? [];
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="p-0">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      onOpenChangeComplete={(isOpen) => {
+        if (!isOpen) onClosed?.();
+      }}
+    >
+      <SheetContent side="right" className="p-0" initialFocus={titleRef}>
         <div className="flex h-full flex-col">
           <div className="px-6 pt-6 pb-4">
             <SheetHeader>
-              <SheetTitle className="flex items-center gap-2">
+              <SheetTitle ref={titleRef} tabIndex={-1} className="flex items-center gap-2 outline-none">
                 <span className="truncate">{shown?.name ?? "Entity"}</span>
                 {shown && (
                   <Badge
@@ -167,11 +179,11 @@ export function EntityDetail({
                     </div>
                     <div>
                       <dt className="text-[11px] text-muted-foreground">First seen</dt>
-                      <dd className="mt-1">{formatDate(shown.first_seen)}</dd>
+                      <dd className="mt-1">{formatDay(shown.first_seen)}</dd>
                     </div>
                     <div>
                       <dt className="text-[11px] text-muted-foreground">Last seen</dt>
-                      <dd className="mt-1">{formatDate(shown.last_seen)}</dd>
+                      <dd className="mt-1">{formatDay(shown.last_seen)}</dd>
                     </div>
                   </dl>
                 </section>
@@ -221,7 +233,7 @@ export function EntityDetail({
                                 {t.session_name && t.session_name !== t.query
                                   ? `${t.session_name} · `
                                   : ""}
-                                {formatDate(t.researched_at, false)}
+                                {formatDay(t.researched_at)}
                               </span>
                             </span>
                             <ExternalLink

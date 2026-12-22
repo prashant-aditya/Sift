@@ -107,7 +107,7 @@ export function AuthField({
       </div>
       <span
         className={cn(
-          "flex h-11 items-center gap-2.5 rounded-xl border bg-surface-2 px-3.5 focus-within:border-ring",
+          "flex h-11 items-center gap-2.5 rounded-xl border bg-surface-2 px-3.5 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50",
           error && "border-destructive",
         )}
       >
@@ -141,6 +141,6 @@ export function AuthDivider() {
 
 export const authLinkClass = "rounded-sm font-medium text-orchid underline-offset-4 hover:underline";
 export const authPrimaryClass =
-  "inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60";
+  "inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-60";
 export const authSecondaryClass =
-  "inline-flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-foreground/25 bg-transparent text-sm font-medium transition-colors hover:bg-foreground/5 disabled:opacity-60";
+  "inline-flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-foreground/25 bg-transparent text-sm font-medium transition-colors hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-60";
