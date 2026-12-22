@@ -16,6 +16,7 @@ import {
   authLinkClass,
   authPrimaryClass,
 } from "@/components/auth/AuthLayout";
+import { AuthSwitchLink } from "@/components/auth/AuthSwitchLink";
 import { SocialSignIn } from "@/components/auth/SocialSignIn";
 
 const loginSchema = z.object({
@@ -102,9 +103,7 @@ export function LoginForm() {
 
       <p className="mt-1 text-center text-[13px] text-muted-foreground">
         New here?{" "}
-        <Link href="/auth/signup" className={authLinkClass}>
-          Create an account
-        </Link>
+        <AuthSwitchLink href="/auth/signup">Create an account</AuthSwitchLink>
       </p>
       <p className="border-t pt-3.5 text-center text-xs leading-normal text-muted-foreground">
         You can also{" "}

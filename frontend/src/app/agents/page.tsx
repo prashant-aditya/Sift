@@ -18,7 +18,7 @@ const STEPS: { icon: LucideIcon; title: string; text: string }[] = [
   {
     icon: CircleCheck,
     title: "Judge the evidence",
-    text: "After every step an agent scores its confidence. It stops when the evidence is good enough, or at the limit: 8 steps and 150 seconds unless your server sets its own.",
+    text: "After every step an agent scores its confidence. It stops when the evidence is good enough, or at its limit: 8 steps and 150 seconds for an agent working alone, 4 steps and 75 seconds for each one in a team, unless your server sets its own.",
   },
   { icon: PenLine, title: "Answer", text: "The coordinator writes one answer from everything found, with a link to each source." },
 ];

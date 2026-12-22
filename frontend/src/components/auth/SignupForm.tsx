@@ -11,10 +11,10 @@ import {
   AuthCard,
   AuthDivider,
   AuthField,
-  authLinkClass,
   authPrimaryClass,
   authSecondaryClass,
 } from "@/components/auth/AuthLayout";
+import { AuthSwitchLink } from "@/components/auth/AuthSwitchLink";
 import { SocialSignIn } from "@/components/auth/SocialSignIn";
 import { cn } from "@/lib/utils";
 
@@ -190,9 +190,7 @@ export function SignupForm() {
 
       <p className="mt-1 text-center text-[13px] text-muted-foreground">
         Already have an account?{" "}
-        <Link href="/auth/login" className={authLinkClass}>
-          Sign in
-        </Link>
+        <AuthSwitchLink href="/auth/login">Sign in</AuthSwitchLink>
       </p>
     </AuthCard>
   );

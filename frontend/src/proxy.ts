@@ -12,7 +12,10 @@ function hasSupabaseSession(request: NextRequest): boolean {
   const cookies = request.cookies.getAll();
   return cookies.some(
     (cookie) =>
-      cookie.name.startsWith("sb-") && cookie.name.includes("-auth-token"),
+      cookie.name.startsWith("sb-") &&
+      cookie.name.includes("-auth-token") &&
+      // Left behind when someone starts a Google or GitHub sign-in and cancels.
+      !cookie.name.endsWith("-code-verifier"),
   );
 }
 

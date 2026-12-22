@@ -27,9 +27,11 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("next/headers", () => ({ cookies: async () => cookieJar }));
 
+import { NextRequest } from "next/server";
 import { GET } from "@/app/auth/callback/route";
 import { LoginForm } from "@/components/auth/LoginForm";
 import { SignupForm } from "@/components/auth/SignupForm";
+import { proxy } from "@/proxy";
 
 const settings = (external: Record<string, boolean>) =>
   vi.fn(async () => new Response(JSON.stringify({ external })));
@@ -128,32 +130,62 @@ describe("social sign-in", () => {
 });
 
 describe("the sign-in callback", () => {
+  // Paths only: behind a proxy the request's own address isn't the visitor's.
   const visit = async (query: string) =>
     (await GET(new Request(`https://sift.test/auth/callback${query}`))).headers.get("location");
 
   it("returns to the remembered page and forgets it", async () => {
     exchangeCodeForSession.mockResolvedValue({ error: null });
     cookieJar.get.mockReturnValue({ value: "/library" });
-    expect(await visit("?code=abc")).toBe("https://sift.test/library");
+    expect(await visit("?code=abc")).toBe("/library");
     expect(cookieJar.delete).toHaveBeenCalledWith({ name: "sift-auth-next", path: "/auth/callback" });
   });
 
   it("goes home without a remembered page, or with one on another site", async () => {
     exchangeCodeForSession.mockResolvedValue({ error: null });
-    expect(await visit("?code=abc")).toBe("https://sift.test/");
+    expect(await visit("?code=abc")).toBe("/");
     cookieJar.get.mockReturnValue({ value: "//evil.com" });
-    expect(await visit("?code=abc")).toBe("https://sift.test/");
+    expect(await visit("?code=abc")).toBe("/");
   });
 
   it("goes back to sign-in, keeping the page, when the visitor cancels", async () => {
     cookieJar.get.mockReturnValue({ value: "/library" });
     expect(await visit("?error=access_denied")).toBe(
-      "https://sift.test/auth/login?error=auth_callback_failed&redirect=%2Flibrary",
+      "/auth/login?error=auth_callback_failed&redirect=%2Flibrary",
     );
   });
 
   it("goes back to sign-in when Supabase refuses the code", async () => {
     exchangeCodeForSession.mockResolvedValue({ error: { message: "expired" } });
-    expect(await visit("?code=old")).toBe("https://sift.test/auth/login?error=auth_callback_failed");
+    expect(await visit("?code=old")).toBe("/auth/login?error=auth_callback_failed");
+  });
+});
+
+describe("switching between the two forms", () => {
+  it.each([
+    [LoginForm, "Create an account", "/auth/signup"],
+    [SignupForm, "Sign in", "/auth/login"],
+  ])("keeps the page to return to", async (Form, name, href) => {
+    window.history.replaceState(null, "", "/auth/any?redirect=%2Flibrary");
+    render(<Form />);
+    expect(await screen.findByRole("link", { name })).toHaveAttribute("href", `${href}?redirect=%2Flibrary`);
+  });
+
+  it("adds nothing when there is no page to return to", async () => {
+    render(<LoginForm />);
+    expect(await screen.findByRole("link", { name: "Create an account" })).toHaveAttribute("href", "/auth/signup");
+  });
+});
+
+describe("pages that need an account", () => {
+  const open = (cookie: string) =>
+    proxy(new NextRequest("https://sift.test/library", { headers: { cookie } })).headers.get("location");
+
+  it("send a visitor who cancelled at Google to sign in", () => {
+    expect(open("sb-ref-auth-token-code-verifier=x")).toBe("https://sift.test/auth/login?redirect=%2Flibrary");
+  });
+
+  it.each(["sb-ref-auth-token=x", "sb-ref-auth-token.0=x"])("open with the session cookie %s", (cookie) => {
+    expect(open(cookie)).toBeNull();
   });
 });
