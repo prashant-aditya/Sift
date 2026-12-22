@@ -20,7 +20,7 @@ from app.resilience.rate_limiter import TokenBucketRateLimiter
 from app.resilience.retry import RetryError, with_retry
 from app.retrieval.dense import DenseRetriever
 from app.retrieval.hybrid_retriever import HybridRetriever
-from app.sources.base import SourceError, SourceResult
+from app.sources.base import SourceAdapter, SourceError, SourceResult
 from app.sources.plugin_loader import build_source_registry, source_rate_limits
 from app.sources.registry import SourceRegistry
 from redis.asyncio import Redis
@@ -196,7 +196,11 @@ def search_source(  # type: ignore[no-untyped-def]
             }
 
 
-@celery_app.task(name="workers.tasks.refresh_research")
+# A refresh is a whole research run (AI, searches, embeddings, AI), about 30-60 s.
+# Under the global 15 s limit it never finished.  Nobody is waiting for it.
+@celery_app.task(
+    name="workers.tasks.refresh_research", soft_time_limit=150, time_limit=170
+)
 def refresh_research(  # type: ignore[no-untyped-def]
     *,
     query_hash: str,
@@ -206,7 +210,8 @@ def refresh_research(  # type: ignore[no-untyped-def]
 ) -> dict[str, Any]:
     """Background refresh for stale-while-revalidate.
 
-    Recomputes the research answer and updates Tier-1 cache.
+    Recomputes the research answer and updates Tier-1 cache.  A refresh that
+    finds nothing, or writes nothing, leaves the cached answer as it is.
     """
     settings = get_settings()
     cache = ResearchCache.from_url(settings.redis_url)
@@ -231,38 +236,51 @@ def refresh_research(  # type: ignore[no-untyped-def]
     )
     synthesizer = Synthesizer()
 
+    async def _search(
+        adapter: SourceAdapter, sub_queries: list[str]
+    ) -> list[SourceResult]:
+        found: list[SourceResult] = []
+        for sq in sub_queries:
+            with span(
+                f"search:{adapter.name}", inputs={"query": sq, "max_results": 5}
+            ) as step:
+                try:
+                    results = await adapter.search(sq, max_results=5)
+                    step.set_attr(results=len(results))
+                    found.extend(results)
+                except Exception as exc:
+                    step.set_error(exc)
+                    logger.warning(
+                        "refresh_research search failed source=%s err=%s",
+                        adapter.name,
+                        exc,
+                    )
+                    # A blocked or rate-limited source fails the next one too.
+                    break
+        return found
+
+    def _kept(reason: str, sources_used: int) -> dict[str, Any]:
+        set_summary(kept_cached_answer=reason)
+        return {"ok": False, "reason": reason, "sources_used": sources_used}
+
     async def _run() -> dict[str, Any]:
+        # The same question asked twice while stale queues two refreshes.
+        current = await cache.get_research(query_hash)
+        if current is not None and current.is_fresh:
+            return _kept("already refreshed", 0)
+
         sub_queries = await analyzer.decompose(query)
 
-        flat: list[SourceResult] = []
-        for adapter in adapters:
-            for sq in sub_queries:
-                with span(
-                    f"search:{adapter.name}", inputs={"query": sq, "max_results": 5}
-                ) as step:
-                    try:
-                        results = await adapter.search(sq, max_results=5)
-                        step.set_attr(results=len(results))
-                        flat.extend(results)
-                    except Exception as exc:
-                        step.set_error(exc)
-                        logger.exception(
-                            "refresh_research search failed source=%s", adapter.name
-                        )
+        # Sources run side by side; each takes its own sub-queries in turn.
+        per_source = await asyncio.gather(*(_search(a, sub_queries) for a in adapters))
+        flat = [result for found in per_source for result in found]
         set_summary(sources_used=len(flat), sub_queries=len(sub_queries))
-
         if not flat:
-            await cache.set_research(
-                query_hash, {"answer": "", "citations": [], "sources_used": 0}
-            )
-            return {"ok": True, "sources_used": 0}
+            return _kept("no sources", 0)
 
         chunks = await ingestion.process(flat)
         if not chunks:
-            await cache.set_research(
-                query_hash, {"answer": "", "citations": [], "sources_used": len(flat)}
-            )
-            return {"ok": True, "sources_used": len(flat)}
+            return _kept("no readable text", len(flat))
 
         # Store to a deterministic session collection keyed by query_hash.
         session_id = f"cache_{query_hash[:12]}"
@@ -277,6 +295,8 @@ def refresh_research(  # type: ignore[no-untyped-def]
         answer = ""
         async for tok in synthesizer.synthesize(query, relevant):
             answer += tok
+        if not answer.strip():
+            return _kept("no answer", len(flat))
 
         citations = []
         for idx, rc in enumerate(relevant, start=1):
