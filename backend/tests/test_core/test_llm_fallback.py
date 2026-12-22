@@ -16,6 +16,7 @@ import httpx
 import pytest
 from google.genai import errors as genai_errors
 
+from app.agents.base import MODEL_CALL_TIMEOUT_S
 from app.config import get_settings
 from app.core import context_manager as context_module
 from app.core import llm as llm_module
@@ -129,7 +130,7 @@ class TestFallbackModel:
     def test_the_main_model_gets_less_time_to_start(self, keys, monkeypatch):
         fb = fallback_model(provider="google", model="gemini-x")
         assert start_limit(60, None) == 60
-        assert start_limit(60, fb) == 20
+        assert start_limit(60, fb) == 8
         monkeypatch.setenv("LLM_FALLBACK_AFTER_S", "5")
         get_settings.cache_clear()
         assert start_limit(60, fb) == 5
@@ -165,6 +166,28 @@ class TestLLMClient:
             "thinking": False,
             "enable_thinking": False,
         }
+
+    async def test_a_call_that_hangs_moves_to_the_fallback(
+        self, keys, nvidia, monkeypatch
+    ):
+        monkeypatch.setenv("LLM_FALLBACK_AFTER_S", "0.05")
+        get_settings.cache_clear()
+
+        async def hangs(**_: object) -> None:
+            await asyncio.sleep(30)
+
+        client = self._failing_gemini(quota_error())
+        client._client.aio.models.generate_content = hangs
+
+        # The agents cancel a call after 20 s; the fallback must fit in that.
+        out = await asyncio.wait_for(
+            client.generate_text(system="s", prompt="p", role="agent_reason"), 5
+        )
+
+        assert out == "fallback reply"
+
+    def test_the_default_wait_leaves_agents_time_for_the_fallback(self):
+        assert get_settings().llm_fallback_after_s <= MODEL_CALL_TIMEOUT_S / 2
 
     async def test_json_calls_fall_back_too(self, keys, nvidia):
         nvidia["reply"] = '```json\n{"confidence": 0.8}\n```'

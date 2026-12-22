@@ -78,7 +78,8 @@ def viewer_enabled() -> bool:
 
 
 def scope() -> str:
-    """``all`` traces every route and task; ``content`` only registered ones."""
+    """``all`` traces everything; ``content`` skips quick reads and anything
+    not registered in ``content_apis``."""
     val = (env("TRACE_SCOPE") or "all").strip().lower()
     return val if val in {"all", "content"} else "all"
 
@@ -121,6 +122,11 @@ def keep_runs() -> int:
     return integer("TRACE_KEEP_RUNS", 200, minimum=1)
 
 
+def keep_light_runs() -> int:
+    """Quick reads kept **per type**, apart from ``TRACE_KEEP_RUNS``."""
+    return integer("TRACE_KEEP_LIGHT_RUNS", 50, minimum=1)
+
+
 def write_per_run_file() -> bool:
     return flag("TRACE_WRITE_PER_RUN_FILE", True)
 
@@ -142,9 +148,14 @@ def storage() -> str:
     return "local"
 
 
+# Published in .env.example, so it protects nothing.
+_EXAMPLE_VIEWER_KEY = "change-me-long-random-string"
+
+
 def viewer_key() -> str:
     """Shared dev key accepted by the viewer routes as a bearer token."""
-    return (env("TRACE_VIEWER_KEY") or "").strip()
+    key = (env("TRACE_VIEWER_KEY") or "").strip()
+    return "" if key == _EXAMPLE_VIEWER_KEY else key
 
 
 def viewer_emails() -> set[str]:

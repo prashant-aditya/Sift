@@ -1,8 +1,8 @@
-"""CP-4.8.1: the agent test suite named in the README.
+"""CP-4.8.1: the agent test suite named in the roadmap.
 
 Each test runs the real loop, coordinator, evaluator or fact-check over the
 fakes in ``fakes.py`` (scripted model, fake sources). Two of the thirteen
-live with the other proactive tests and keep their README names there:
+live with the other proactive tests and keep their roadmap names there:
 ``test_proactive_finds_gaps`` and ``test_proactive_finds_stale``
 (``tests/test_agents/test_proactive.py``).
 """

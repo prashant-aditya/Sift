@@ -67,17 +67,22 @@ class CorrelationIdMiddleware:
             request_ids.end(ids)
 
 
-def route_template(scope: dict) -> str | None:
+def match_route(scope: dict) -> tuple[str | None, dict[str, Any]]:
+    """The matching route's template and its path parameters."""
     app = scope.get("app")
     routes = getattr(getattr(app, "router", None), "routes", None) or []
     for route in routes:
         try:
-            match, _ = route.matches(scope)
+            match, child_scope = route.matches(scope)
         except Exception:
             continue
         if match == Match.FULL:
-            return getattr(route, "path", None)
-    return None
+            return getattr(route, "path", None), child_scope.get("path_params") or {}
+    return None, {}
+
+
+def route_template(scope: dict) -> str | None:
+    return match_route(scope)[0]
 
 
 class _RootState:
@@ -213,9 +218,10 @@ class TraceRootMiddleware:
         if method == "OPTIONS" or content_apis.is_untraced_path(path):
             await self.app(scope, receive, send)
             return
-        template = route_template(scope) or path
+        matched, path_params = match_route(scope)
+        template = matched or path
         content_type, persist, registered = content_apis.route_info(method, template)
-        if trace_config.scope() == "content" and not registered:
+        if not content_apis.in_scope(persist, registered, trace_config.scope()):
             await self.app(scope, receive, send)
             return
 
@@ -227,6 +233,8 @@ class TraceRootMiddleware:
         }
         if template != path:
             attributes["path"] = path
+        if path_params.get("session_id"):
+            attributes["session_id"] = str(path_params["session_id"])
         if caller:
             attributes["caller_trace_id"] = caller
         trace, owner = tracing.begin_trace(

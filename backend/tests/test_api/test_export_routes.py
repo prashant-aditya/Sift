@@ -40,7 +40,12 @@ def _headers(sub: str) -> dict[str, str]:
 @pytest_asyncio.fixture
 async def env(tmp_path, monkeypatch):
     monkeypatch.setenv("SUPABASE_JWT_SECRET", SECRET)
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'e.db'}")
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{tmp_path / 'e.db'}",
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=3,
+    )
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     sm = create_sessionmaker(engine)

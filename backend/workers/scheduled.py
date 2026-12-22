@@ -32,6 +32,7 @@ from app.config import get_settings
 from app.db.models import ResearchSchedule, ResearchSession
 from app.db.session import create_engine, create_sessionmaker
 from app.notifications import KNOWLEDGE_UPDATE, add_notification
+from app.observability import annotate, annotate_trace, set_summary, span, traced
 from app.scheduling import build_query, is_due
 from workers.celery_app import celery_app
 
@@ -67,6 +68,7 @@ def _unique_urls(citations: list[dict[str, Any]]) -> list[str]:
     return list(seen)[:_MAX_URLS_PER_TOPIC]
 
 
+@traced("schedules.find_due", inputs=(), output=False)
 async def due_schedule_ids(sessionmaker: SessionMaker, now: datetime) -> list[str]:
     """Ids of the active schedules the beat slot at ``now`` should run."""
     async with sessionmaker() as db:
@@ -82,6 +84,7 @@ async def due_schedule_ids(sessionmaker: SessionMaker, now: datetime) -> list[st
     return [str(s.id) for s in rows if is_due(s, now)]
 
 
+@traced("schedule.topic", inputs=(), output=False)
 async def _research_topic(
     orchestrator: Any,
     run: TopicRun,
@@ -90,6 +93,7 @@ async def _research_topic(
     depth: str,
     user_id: UUID,
 ) -> None:
+    annotate(topic=run.topic, query=run.query)
     try:
         async for event in orchestrator.research(
             run.query, sources, depth, user_id=user_id
@@ -106,6 +110,7 @@ async def _research_topic(
     except Exception as exc:  # one failed topic must not stop the others
         logger.exception("Scheduled research failed for topic=%r", run.topic)
         run.error = str(exc) or type(exc).__name__
+    annotate(session_id=run.session_id, sources=len(run.urls), error=run.error)
 
 
 def _summary(
@@ -157,6 +162,7 @@ async def run_schedule_once(
         sources = list(schedule.sources or []) or None
         depth = schedule.depth or "standard"
         frequency = schedule.frequency
+        annotate_trace(user_id=str(user_id), query=template[:160])
         previous: dict[str, list[str]] = dict(schedule.last_results or {})
         # Claim the slot before the long research, so an overlapping beat run
         # doesn't start the same schedule twice.
@@ -173,6 +179,29 @@ async def run_schedule_once(
     if drain is not None:
         await drain()
 
+    with span("schedule.save_results"):
+        return await _save_results(
+            schedule_id,
+            runs,
+            previous,
+            sessionmaker=sessionmaker,
+            frequency=frequency,
+            template=template,
+            user_id=user_id,
+        )
+
+
+async def _save_results(
+    schedule_id: UUID,
+    runs: list[TopicRun],
+    previous: dict[str, list[str]],
+    *,
+    sessionmaker: SessionMaker,
+    frequency: str,
+    template: str,
+    user_id: UUID,
+) -> dict[str, Any]:
+    """Compare each topic with its previous run, save, and notify the user."""
     async with sessionmaker() as db:
         schedule = await db.get(ResearchSchedule, schedule_id)
         if schedule is None:  # deleted while running
@@ -210,6 +239,11 @@ async def run_schedule_once(
         )
         await db.commit()
 
+    set_summary(
+        topics=len(runs),
+        completed=sum(1 for r in runs if r.ok),
+        new_sources=sum(new_by_topic.values()),
+    )
     return {
         "status": "ok",
         "topics": len(runs),

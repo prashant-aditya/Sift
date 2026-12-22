@@ -804,6 +804,13 @@ class TestResolveAdapters:
         adapters = orchestrator._resolve_adapters(["nonexistent"])
         assert len(adapters) == 2
 
+    def test_repeated_names_are_searched_once(self, orchestrator):
+        adapters = orchestrator._resolve_adapters(["wikipedia"] * 50)
+        assert [a.name for a in adapters] == ["wikipedia"]
+        assert orchestrator._unavailable_requested(["nope"] * 50) == [
+            ("nope", "unknown source")
+        ]
+
     def test_mix_valid_and_invalid(self, orchestrator):
         adapters = orchestrator._resolve_adapters(["wikipedia", "nonexistent"])
         assert len(adapters) == 1

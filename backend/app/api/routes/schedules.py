@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from typing import Literal, Optional
 from uuid import UUID
@@ -179,15 +178,10 @@ async def _own_schedule(
     return schedule
 
 
-async def _db(request: Request) -> AsyncIterator[AsyncSession]:
-    async for session in get_db(request):
-        yield session
-
-
 @router.get("/schedules", response_model=list[ScheduleOut])
 async def list_schedules(
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(_db),
+    db: AsyncSession = Depends(get_db),
 ) -> list[ScheduleOut]:
     rows = (
         (
@@ -210,7 +204,7 @@ async def create_schedule(
     body: ScheduleIn,
     request: Request,
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(_db),
+    db: AsyncSession = Depends(get_db),
 ) -> ScheduleOut:
     _check_sources(request, body.sources)
     now = _now()
@@ -240,7 +234,7 @@ async def update_schedule(
     body: SchedulePatch,
     request: Request,
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(_db),
+    db: AsyncSession = Depends(get_db),
 ) -> ScheduleOut:
     schedule = await _own_schedule(db, schedule_id, user)
     changes = body.model_dump(exclude_unset=True, exclude_none=True)
@@ -258,7 +252,7 @@ async def update_schedule(
 async def delete_schedule(
     schedule_id: UUID,
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(_db),
+    db: AsyncSession = Depends(get_db),
 ) -> None:
     schedule = await _own_schedule(db, schedule_id, user)
     # Sessions it created stay; their schedule_id is cleared (ON DELETE SET NULL).
@@ -275,7 +269,7 @@ async def run_schedule_now(
     schedule_id: UUID,
     request: Request,
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(_db),
+    db: AsyncSession = Depends(get_db),
 ) -> RunQueued:
     """Queue a run right away instead of waiting for 07:00 UTC."""
     schedule = await _own_schedule(db, schedule_id, user)

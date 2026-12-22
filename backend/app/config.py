@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     llm_provider: str = "google"
 
     # Default to a Gemini model when using GOOGLE_API_KEY.
-    llm_model: str = "gemini-2.5-flash"
+    llm_model: str = "gemini-3.1-flash-lite"
 
     # NVIDIA hosted endpoint base URL (OpenAI-compatible).
     nvidia_base_url: str = "https://integrate.api.nvidia.com"
@@ -52,6 +52,9 @@ class Settings(BaseSettings):
 
     # Base URL of the web app; share links point here.
     frontend_url: str = "http://localhost:3000"
+    # Other addresses whose pages may call this API from a browser (CORS), comma
+    # separated, e.g. "https://sift.vercel.app". FRONTEND_URL is always allowed.
+    allowed_origins: str = "http://localhost:3000"
     # Directory scanned for custom source plugins at startup; relative paths
     # are resolved from the backend folder.
     plugins_dir: str = "plugins"
@@ -70,9 +73,11 @@ class Settings(BaseSettings):
     # supported, and it needs NVIDIA_API_KEY; an empty provider turns it off.
     llm_fallback_provider: str = "nvidia"
     llm_fallback_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
-    # With a fallback available, how long the answer and the question split
-    # may take to start on the main model before switching to the fallback.
-    llm_fallback_after_s: float = 20.0
+    # With a fallback available, how long the main model gets before Sift
+    # switches: to start the answer, or to finish any other call. Healthy
+    # calls take about 1.4 s (95% are under 8 s). Keep it well under the
+    # agents' 20 s limit per call, or the fallback gets no turn there.
+    llm_fallback_after_s: float = 8.0
     # NVIDIA-hosted reasoning models think before answering by default, which
     # can use up the whole reply budget; ask them to answer directly.
     nvidia_disable_thinking: bool = True
@@ -104,6 +109,12 @@ class Settings(BaseSettings):
         # ignored instead of failing startup.
         extra="ignore",
     )
+
+    @property
+    def cors_origins(self) -> list[str]:
+        """Every address allowed to call the API from a browser, without duplicates."""
+        urls = [self.frontend_url, *self.allowed_origins.split(",")]
+        return list(dict.fromkeys(u.strip().rstrip("/") for u in urls if u.strip()))
 
 
 @lru_cache

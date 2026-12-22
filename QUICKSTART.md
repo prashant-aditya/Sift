@@ -10,12 +10,11 @@ Get the Sift research engine running locally in under 5 minutes.
 | [Docker Compose](https://docs.docker.com/compose/install/) | 2.0+ (V2) | `docker compose version` |
 | Git | any | `git --version` |
 
-You also need **one** LLM API key (all have free tiers):
+You also need **one** LLM API key (both have free tiers):
 
 | Provider | Free Tier | Get a Key |
 |----------|-----------|-----------|
 | **Google Gemini** (default) | 60 req/min | [Google AI Studio](https://aistudio.google.com/apikey) |
-| **Groq** | 30 req/min | [Groq Console](https://console.groq.com/keys) |
 | **NVIDIA** | 1000 credits | [NVIDIA Build](https://build.nvidia.com/) |
 
 ---
@@ -23,8 +22,8 @@ You also need **one** LLM API key (all have free tiers):
 ## Step 1: Clone the repository
 
 ```bash
-git clone https://github.com/your-org/sift.git
-cd sift/backend
+git clone -b backend https://github.com/prashant-aditya/Sift.git
+cd Sift/backend
 ```
 
 ## Step 2: Configure environment variables
@@ -36,16 +35,15 @@ cp .env.example .env
 Open `.env` in your editor and set your API key for the provider you chose:
 
 ```dotenv
-# Pick your provider: "google", "groq", or "nvidia"
+# Pick your provider: "google" or "nvidia" (for nvidia, also set LLM_MODEL)
 LLM_PROVIDER=google
 
 # Set the key for your chosen provider (leave the others blank)
 GOOGLE_API_KEY=your-google-api-key-here
-# GROQ_API_KEY=your-groq-key-here
 # NVIDIA_API_KEY=your-nvidia-key-here
 ```
 
-All other settings have sensible defaults and can be left unchanged.
+All other settings have sensible defaults and can be left unchanged. Don't set `APP_ENV=development` on a server that others can reach: it records questions and answers for debugging. Development mode below sets it for you.
 
 ## Step 3: Start the backend
 
@@ -68,6 +66,15 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 ```
 
 The first build takes 1-2 minutes (downloading Python packages and the embedding model). Subsequent starts are nearly instant.
+
+Then create the database tables. Do this on the first start and after each update:
+
+```bash
+docker exec sift-backend-dev alembic upgrade head   # development
+docker exec sift-backend alembic upgrade head       # production
+```
+
+In production, set `DATABASE_URL` to a PostgreSQL database first. Otherwise each container keeps its own SQLite file, which is lost when the container is replaced.
 
 ## Step 4: Verify it's running
 
@@ -136,6 +143,9 @@ pip install -r requirements.txt
 # Copy and configure environment
 cp .env.example .env
 # Edit .env with your API key
+
+# Create the database tables
+alembic upgrade head
 
 # Start the server
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
@@ -208,5 +218,5 @@ The container has a 40-second startup grace period. If using a slow machine, inc
 ## Next Steps
 
 - Browse the [demo queries](demo_queries.md) for examples that showcase multi-source synthesis
-- Read the full [backend specification](README.md) for architecture details
+- Read the [README](README.md) for the architecture, or the [specification](backend/docs/SPECIFICATION.md) for the full design
 - Explore the interactive API docs at http://localhost:8000/docs

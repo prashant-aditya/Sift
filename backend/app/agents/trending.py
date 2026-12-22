@@ -15,6 +15,7 @@ from dataclasses import dataclass
 import httpx
 
 from app.config import get_settings
+from app.observability import annotate, traced
 from app.sources.base import source_headers
 
 logger = logging.getLogger(__name__)
@@ -96,12 +97,14 @@ async def _reddit(client: httpx.AsyncClient) -> list[TrendingItem]:
     return items
 
 
+@traced("trending.fetch", inputs=(), output=False)
 async def fetch_trending() -> list[TrendingItem]:
     """Front-page stories, cached for an hour; ``[]`` when off or unreachable."""
     if not get_settings().proactive_trending_enabled:
         return []
     cached = _cache["items"]
     if isinstance(cached, list) and time.time() - float(_cache["at"]) < CACHE_TTL_S:  # type: ignore[arg-type]
+        annotate(cached=True, items=len(cached))
         return list(cached)
     items: list[TrendingItem] = []
     complete = True
@@ -113,8 +116,10 @@ async def fetch_trending() -> list[TrendingItem]:
                 items.extend(await fetch(client))
             except Exception as exc:  # fail open
                 complete = False
+                annotate(**{f"{name.lower().replace(' ', '_')}_error": str(exc)[:200]})
                 logger.warning("Trending topics from %s unavailable: %s", name, exc)
     # Cache only a full result, so the next run retries after a failure.
     if complete:
         _cache.update(items=items, at=time.time())
+    annotate(cached=False, items=len(items))
     return list(items)

@@ -27,6 +27,7 @@ from typing import Any, Optional
 import yaml
 
 from app.knowledge.graph import GraphData, GraphEdge, GraphNode
+from app.observability import traced
 
 VAULT_ROOT = "Sift Knowledge"
 ENTITIES_DIR = "Entities"
@@ -109,6 +110,7 @@ def _turn_markdown(
     return lines
 
 
+@traced("export.markdown", inputs=(), output=False)
 def session_to_markdown(
     session: ExportSession,
     *,
@@ -149,6 +151,7 @@ def _turn_json(turn: ExportTurn) -> dict[str, Any]:
     }
 
 
+@traced("export.session_json", inputs=(), output=False)
 def session_to_json(
     session: ExportSession,
     *,
@@ -176,6 +179,7 @@ def session_to_json(
     }
 
 
+@traced("export.knowledge_json", inputs=(), output=False)
 def knowledge_to_json(
     graph: GraphData,
     sessions: list[ExportSession],
@@ -253,6 +257,7 @@ def _edge_line(
     return line + (f" — {context}" if context else "")
 
 
+@traced("export.obsidian_vault", inputs=(), output=False)
 def build_obsidian_vault(
     graph: GraphData,
     sessions: list[ExportSession],

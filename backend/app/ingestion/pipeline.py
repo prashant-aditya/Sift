@@ -8,7 +8,7 @@ from typing import Optional
 from app.ingestion.chunker import Chunk, TextChunker
 from app.ingestion.embedder import EmbeddingGenerator
 from app.ingestion.extractors import ContentExtractor
-from app.observability import annotate, traced
+from app.observability import annotate, span, traced
 from app.retrieval.deduplication import DedupItem, MinHashDeduplicator
 from app.sources.base import SourceResult
 
@@ -53,12 +53,13 @@ class IngestionPipeline:
             return []
 
         extracted: list[tuple[SourceResult, str]] = []
-        for result in source_results:
-            text = self._extract_content(result)
-            if not text:
-                logger.debug("No extractable content from %s", result.url)
-                continue
-            extracted.append((result, text))
+        with span("extract_text", results=len(source_results)):
+            for result in source_results:
+                text = self._extract_content(result)
+                if not text:
+                    logger.debug("No extractable content from %s", result.url)
+                    continue
+                extracted.append((result, text))
 
         annotate(results_in=len(source_results), extracted=len(extracted))
         if not extracted:
@@ -73,7 +74,9 @@ class IngestionPipeline:
                 DedupItem(text=text, source_name=result.source_name, item_id=result.url)
                 for result, text in extracted
             ]
-            deduped_items = self._deduplicator.deduplicate(dedup_items)
+            with span("dedupe", documents=len(dedup_items)) as step:
+                deduped_items = self._deduplicator.deduplicate(dedup_items)
+                step.set_attr(kept=len(deduped_items))
             kept_urls = {i.item_id for i in deduped_items if i.item_id}
             deduped_docs = [
                 (result, text)
@@ -83,15 +86,17 @@ class IngestionPipeline:
 
         annotate(deduped=len(deduped_docs))
         all_chunks: list[Chunk] = []
-        for result, text in deduped_docs:
-            chunks = self._chunker.chunk(
-                text,
-                source_url=result.url,
-                source_name=result.source_name,
-                source_title=result.title,
-                published_date=result.published_date,
-            )
-            all_chunks.extend(chunks)
+        with span("chunk_text", documents=len(deduped_docs)) as step:
+            for result, text in deduped_docs:
+                chunks = self._chunker.chunk(
+                    text,
+                    source_url=result.url,
+                    source_name=result.source_name,
+                    source_title=result.title,
+                    published_date=result.published_date,
+                )
+                all_chunks.extend(chunks)
+            step.set_attr(chunks=len(all_chunks))
 
         if not all_chunks:
             logger.info(

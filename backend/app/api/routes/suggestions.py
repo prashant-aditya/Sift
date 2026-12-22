@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 from uuid import UUID
@@ -32,6 +32,7 @@ from app.agents.proactive import (
     analyze_user,
 )
 from app.api.dependencies import get_current_user, get_db
+from app.api.fields import SourceNames
 from app.api.routes.research import _build_orchestrator, _require_sessionmaker
 from app.db.models import Notification, ResearchSession, ResearchSuggestion, User
 from app.notifications import PROACTIVE_RESEARCH, add_notification
@@ -56,7 +57,7 @@ class SuggestionOut(BaseModel):
 
 
 class ExecuteRequest(BaseModel):
-    sources: Optional[list[str]] = Field(
+    sources: Optional[SourceNames] = Field(
         default=None, description="Source names to search. None uses all available."
     )
     depth: Literal["quick", "standard", "deep"] = "standard"
@@ -77,11 +78,6 @@ def _out(row: ResearchSuggestion) -> SuggestionOut:
         created_at=row.created_at,
         executed_at=row.executed_at,
     )
-
-
-async def _db(request: Request) -> AsyncIterator[AsyncSession]:
-    async for session in get_db(request):
-        yield session
 
 
 async def _pending(db: AsyncSession, user_id: UUID, limit: int) -> list[SuggestionOut]:
@@ -119,7 +115,7 @@ async def list_suggestions(
     ] = Query("pending", alias="status"),
     limit: int = Query(20, ge=1, le=100),
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(_db),
+    db: AsyncSession = Depends(get_db),
 ) -> list[SuggestionOut]:
     if status_filter == PENDING:
         return await _pending(db, user.id, limit)
@@ -137,7 +133,7 @@ async def refresh_suggestions(
     request: Request,
     limit: int = Query(20, ge=1, le=100),
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(_db),
+    db: AsyncSession = Depends(get_db),
 ) -> list[SuggestionOut]:
     """Analyse the knowledge graph now; returns the pending suggestions."""
     await analyze_user(_require_sessionmaker(request), user.id, notify=False)
@@ -150,7 +146,7 @@ async def refresh_suggestions(
 async def dismiss_suggestion(
     suggestion_id: UUID,
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(_db),
+    db: AsyncSession = Depends(get_db),
 ) -> None:
     row = await _owned(db, suggestion_id, user)
     if row.status == PENDING:
@@ -223,11 +219,13 @@ async def execute_suggestion(
     request: Request,
     body: Optional[ExecuteRequest] = None,
     user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(_db),
+    db: AsyncSession = Depends(get_db),
 ) -> EventSourceResponse:
     row = await _owned(db, suggestion_id, user)
     query = row.suggested_query
     title = row.title
+    # Don't keep a pooled connection while the research streams.
+    await db.close()
     sessionmaker = _require_sessionmaker(request)
     options = body or ExecuteRequest()
     orchestrator = _build_orchestrator(request, db_sessionmaker=sessionmaker)

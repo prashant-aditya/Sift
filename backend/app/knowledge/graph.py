@@ -30,6 +30,7 @@ from app.knowledge.entities import (
     Relationship,
     normalize_name,
 )
+from app.observability import traced
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +108,7 @@ class KnowledgeGraph:
     # Writes
     # ------------------------------------------------------------------
 
+    @traced("graph.add_entities", inputs=(), output=False)
     async def add_entities(
         self,
         *,
@@ -215,6 +217,7 @@ class KnowledgeGraph:
             await db.commit()
             return resolved
 
+    @traced("graph.add_relationships", inputs=(), output=False)
     async def add_relationships(
         self,
         *,
@@ -301,6 +304,7 @@ class KnowledgeGraph:
                 return row
         return next((r for r in rows if term in (r.aliases or [])), None)
 
+    @traced("graph.entity", inputs=("name",), output=False)
     async def get_entity_graph(
         self, *, user_id: UUID, name: str
     ) -> Optional[GraphData]:
@@ -328,6 +332,7 @@ class KnowledgeGraph:
             nodes = await self._load_entities(db, user_id, ids)
             return await self._build_graph(db, nodes, rels)
 
+    @traced("graph.session", inputs=("session_id",), output=False)
     async def get_session_graph(self, *, user_id: UUID, session_id: UUID) -> GraphData:
         """Entities and relationships recorded for one research session."""
         async with self._sessionmaker() as db:
@@ -355,6 +360,7 @@ class KnowledgeGraph:
             nodes = await self._load_entities(db, user_id, entity_ids)
             return await self._build_graph(db, nodes, rels)
 
+    @traced("graph.full", inputs=("max_nodes",), output=False)
     async def get_full_graph(self, *, user_id: UUID, max_nodes: int = 500) -> GraphData:
         """The user's graph: the *max_nodes* most-mentioned entities and the
         edges between them."""
@@ -390,6 +396,7 @@ class KnowledgeGraph:
             )
             return await self._build_graph(db, nodes, rels)
 
+    @traced("graph.search", inputs=("query", "limit"), output=False)
     async def search_entities(
         self, *, user_id: UUID, query: str, limit: int = 10
     ) -> list[EntityMatch]:

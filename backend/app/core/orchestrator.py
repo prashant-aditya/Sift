@@ -13,7 +13,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -33,7 +33,15 @@ from app.db.vector_store import RetrievedChunk
 from app.ingestion.chunker import Chunk
 from app.ingestion.embedder import EmbeddingGenerator
 from app.ingestion.pipeline import IngestionPipeline
-from app.observability import annotate, annotate_trace, set_summary, span, traced
+from app.observability import (
+    annotate,
+    annotate_trace,
+    bind_background,
+    set_summary,
+    span,
+    traced,
+)
+from app.observability.tracing import PERSIST_ALWAYS
 from app.retrieval.dense import DenseRetriever
 from app.retrieval.hybrid_retriever import HybridRetriever
 from app.sources.base import SourceAdapter, SourceResult
@@ -398,16 +406,29 @@ class ResearchOrchestrator:
                 step.set_attr(mode="skipped")
                 return
             step.set_attr(mode="inline")
-            # A fresh context: the request's trace may end before this does.
+            # The request's trace may end before this does, so it gets a trace
+            # of its own (linked to the request) and a fresh context.
+            update = bind_background(
+                self._update_knowledge,
+                name="knowledge_update",
+                content_type="knowledge_update",
+                persist=PERSIST_ALWAYS,
+            )
             task = asyncio.get_running_loop().create_task(
-                self._run_knowledge_update(kwargs), context=contextvars.Context()
+                self._run_knowledge_update(update, kwargs),
+                context=contextvars.Context(),
             )
             self._background_tasks.add(task)
             task.add_done_callback(self._background_tasks.discard)
 
-    async def _run_knowledge_update(self, kwargs: dict[str, str]) -> None:
+    async def _update_knowledge(self, **kwargs: str) -> None:
+        await self._knowledge_updater.process_turn(**kwargs)
+
+    async def _run_knowledge_update(
+        self, update: Callable[..., Awaitable[None]], kwargs: dict[str, str]
+    ) -> None:
         try:
-            await self._knowledge_updater.process_turn(**kwargs)
+            await update(**kwargs)
         except Exception:
             logger.exception(
                 "In-process knowledge update failed session=%s", kwargs["session_id"]
@@ -1232,7 +1253,7 @@ class ResearchOrchestrator:
     # ------------------------------------------------------------------
 
     def _resolve_adapters(self, sources: Optional[list[str]]) -> list[SourceAdapter]:
-        """Map requested source names to available adapters.
+        """Map requested source names to available adapters, each one once.
 
         Falls back to all available adapters when *sources* is ``None`` or
         none of the requested names match a registered, available adapter.
@@ -1241,7 +1262,7 @@ class ResearchOrchestrator:
             return self._source_registry.get_available()
 
         adapters: list[SourceAdapter] = []
-        for name in sources:
+        for name in dict.fromkeys(sources):
             adapter = self._source_registry.get(name)
             if adapter and adapter.is_available():
                 adapters.append(adapter)
@@ -1256,7 +1277,7 @@ class ResearchOrchestrator:
         """Requested source names that cannot be searched, with the reason,
         so the client can mark them failed instead of waiting forever."""
         missing: list[tuple[str, str]] = []
-        for name in sources or []:
+        for name in dict.fromkeys(sources or []):
             adapter = self._source_registry.get(name)
             if adapter is None:
                 missing.append((name, "unknown source"))
@@ -1339,12 +1360,9 @@ class ResearchOrchestrator:
         async_result = chord(header)(callback)
         annotate(header_tasks=len(header), chord_id=getattr(async_result, "id", None))
 
-        def _wait():
-            # Worst-case includes header tasks + callback; keep a generous bound.
-            return async_result.get(timeout=90)
-
         try:
-            payload: dict[str, Any] = await asyncio.to_thread(_wait)
+            # Worst-case includes header tasks + callback; keep a generous bound.
+            payload: dict[str, Any] = await _wait_for_result(async_result, timeout=90)
         except Exception as exc:
             # The callback (ingestion) failed or timed out. The search tasks
             # usually finished: use their results and ingest in-process.
@@ -1387,6 +1405,23 @@ class ResearchOrchestrator:
 
     # One source search that never raises (shared with the agent tools).
     _safe_search = staticmethod(safe_search)
+
+
+async def _wait_for_result(
+    result: Any, *, timeout: float, interval: float = 0.2
+) -> Any:
+    """A Celery task's return value, once it is ready (raises what it raised).
+
+    Asks every *interval* seconds instead of blocking in ``result.get()``: that
+    would hold a thread for the whole wait, and the pool has only a few on a
+    small server (6 on two cores).
+    """
+    deadline = time.monotonic() + timeout
+    while not await asyncio.to_thread(result.ready):
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"no result within {timeout:g} s")
+        await asyncio.sleep(interval)
+    return await asyncio.to_thread(result.get, timeout=10)
 
 
 def _header_outcomes(async_result: Any) -> list[dict[str, Any]] | None:

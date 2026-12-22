@@ -577,6 +577,12 @@ def build_messages(
     return out or None
 
 
+def in_llm_call() -> bool:
+    """True inside an ``llm_call`` block, at any depth."""
+    call = _current_llm.get()
+    return call is not None and not call.finalized
+
+
 def owning_call() -> LLMCall | None:
     """The explicit ``llm_call`` that the current code runs *directly* in."""
     call = _current_llm.get()

@@ -43,6 +43,7 @@ from app.db.models import (
     ResearchSuggestion,
 )
 from app.notifications import PROACTIVE_RESEARCH, add_notification
+from app.observability import annotate, set_summary, traced
 
 logger = logging.getLogger(__name__)
 
@@ -203,6 +204,7 @@ class Analysis:
     skipped_keys: set[str]
 
 
+@traced("proactive.load_entities", inputs=(), output=False)
 async def load_entities(db: AsyncSession, user_id: UUID) -> dict[UUID, EntityInfo]:
     """The user's entities with their neighbours and sessions."""
     rows = (
@@ -498,6 +500,7 @@ class ProactiveResearchAgent:
             logger.warning("Trending topics unavailable", exc_info=True)
             return []
 
+    @traced("proactive.find_suggestions", inputs=(), output=False)
     async def analyze_knowledge_gaps(self, db: AsyncSession, user_id: UUID) -> Analysis:
         """Pick this run's suggestions for ``user_id`` (nothing is saved)."""
         entities = await load_entities(db, user_id)
@@ -523,6 +526,11 @@ class ProactiveResearchAgent:
             INCOMPLETE_COMPARISON: self.find_incomplete_comparisons(entities),
             KNOWLEDGE_GAP: self.find_knowledge_gaps(entities),
         }
+        annotate(
+            entities=len(entities),
+            trending_items=len(items),
+            **{f"{kind}_found": len(drafts) for kind, drafts in candidates.items()},
+        )
         chosen: list[SuggestionDraft] = []
         used: set[str] = set()
         for kind, limit in LIMITS.items():
@@ -535,9 +543,11 @@ class ProactiveResearchAgent:
                 chosen.append(draft)
                 used.update(draft.entities)
                 taken += 1
+        annotate(suggested=len(chosen))
         return Analysis(chosen, len(entities), len(items), skipped)
 
 
+@traced("proactive.store_suggestions", inputs=(), output=False)
 async def store_suggestions(
     db: AsyncSession,
     user_id: UUID,
@@ -647,6 +657,7 @@ async def analyze_user(
                 ResearchSuggestion.status == PENDING,
             )
         )
+    set_summary(entities=analysis.entity_count, new=len(new), pending=int(pending or 0))
     by_type: dict[str, int] = {}
     for draft in analysis.suggestions:
         by_type[draft.type] = by_type.get(draft.type, 0) + 1
@@ -661,6 +672,7 @@ async def analyze_user(
     }
 
 
+@traced("proactive.active_users", inputs=(), output=False)
 async def active_user_ids(
     sessionmaker: async_sessionmaker[AsyncSession], now: datetime
 ) -> list[str]:

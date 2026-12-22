@@ -67,6 +67,8 @@ RATE_CARD: dict[str, ModelPrice] = {
         long_cached_input=0.40,
         note="preview model",
     ),
+    # Checked 2026-12-22 against Google's announcement and its pricing page.
+    "gemini-3.1-flash-lite": ModelPrice("google", 0.25, 1.50, cached_input=0.025),
     "gemini-2.5-pro": ModelPrice(
         "google",
         1.25,

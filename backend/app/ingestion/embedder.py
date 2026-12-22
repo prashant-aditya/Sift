@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 import httpx
@@ -49,6 +50,7 @@ class EmbeddingGenerator:
         self._model_name = model_name
         self._api_url = _HF_FEATURE_EXTRACTION_URL.format(model=model_name)
         self._local_model: Optional[object] = None  # lazy-loaded SentenceTransformer
+        self._local_thread: Optional[ThreadPoolExecutor] = None
         self._cache = embedding_cache
 
     # ------------------------------------------------------------------
@@ -104,7 +106,14 @@ class EmbeddingGenerator:
                     exc,
                 )
         annotate(via="local")
-        return self._embed_locally(texts)
+        # Off the event loop: loading the model takes seconds, and the API must
+        # keep answering meanwhile. One thread, because the tokenizer can't be
+        # used by two at once; made on first use, so forked workers get their own.
+        if self._local_thread is None:
+            self._local_thread = ThreadPoolExecutor(1, thread_name_prefix="embedder")
+        return await asyncio.get_running_loop().run_in_executor(
+            self._local_thread, self._embed_locally, texts
+        )
 
     async def _embed_via_api(self, texts: list[str]) -> list[list[float]]:
         headers = {"Authorization": f"Bearer {self._hf_api_token}"}

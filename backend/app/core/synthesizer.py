@@ -208,6 +208,8 @@ class Synthesizer:
             "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": True,
+            # Without this a streamed answer reports no token counts.
+            "stream_options": {"include_usage": True},
             **nvidia_options(),
         }
 
@@ -259,7 +261,6 @@ class Synthesizer:
                         if delta:
                             text.append(delta)
                             yield delta
-            # Streams report tokens only when the server sends a usage chunk.
             call.record_response(
                 {
                     "usage": usage,

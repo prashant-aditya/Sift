@@ -89,6 +89,20 @@ def _rows():
 
 
 class TestRequestRoots:
+    async def test_share_tokens_are_not_recorded(self, dev_env, client):
+        resp = await client.post(
+            "/api/v1/items/42?share=s3cret-link&verbose=1",
+            json={"q": "see http://sift.test/session/1?share=s3cret-link#top"},
+        )
+        await drain_pending()
+        doc = trace_store.load_trace(resp.headers["X-Trace-Id"])
+        assert "s3cret-link" not in json.dumps(doc)
+        inputs = doc["root"]["inputs"]
+        assert inputs["query"] == {"share": "***redacted***", "verbose": "1"}
+        assert inputs["body"] == {
+            "q": "see http://sift.test/session/1?share=***redacted***#top"
+        }
+
     async def test_ids_on_every_response_even_with_tracing_off(self, client):
         resp = await client.get(
             "/api/v1/quiet", headers={"X-Correlation-ID": "caller-123"}
@@ -171,6 +185,14 @@ class TestRequestRoots:
 
 
 class TestViewerApi:
+    async def test_the_example_key_is_refused(self, dev_env, client, monkeypatch):
+        example = "change-me-long-random-string"
+        monkeypatch.setenv("TRACE_VIEWER_KEY", example)
+        resp = await client.get(
+            "/api/v1/traces", headers={"Authorization": f"Bearer {example}"}
+        )
+        assert resp.status_code == 401
+
     async def _seed(self, client):
         a = await client.post("/api/v1/items/1", json={"q": "needle in haystack"})
         b = await client.post("/api/v1/research", json={"query": "other"})

@@ -23,6 +23,9 @@ services:
       - chroma_data:/app/chroma_data
       # Downloaded embedding model; survives container re-creation.
       - hf_cache:/home/sift/.cache/huggingface
+      # Traces (dev only): one shared folder, so the viewer sees the runs of
+      # every container, not just the API's.
+      - ./logs:/app/logs
     restart: unless-stopped
     depends_on:
       - redis
@@ -54,6 +57,9 @@ services:
       - chroma_data:/app/chroma_data
       # Downloaded embedding model; survives container re-creation.
       - hf_cache:/home/sift/.cache/huggingface
+      # Traces (dev only): one shared folder, so the viewer sees the runs of
+      # every container, not just the API's.
+      - ./logs:/app/logs
     depends_on:
       - redis
     command:
@@ -79,6 +85,8 @@ services:
     environment:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    volumes:
+      - ./logs:/app/logs
     depends_on:
       - redis
     command:

@@ -282,10 +282,14 @@ async def session_graph(
 
     Collaborators see the owner's graph for the session."""
     session, _ = await load_session_for(db, session_id, user, "viewer")
-    if session.user_id is None:
+    owner_id = session.user_id
+    # The graph opens its own session; needing two connections at once can
+    # use up the pool under load.
+    await db.close()
+    if owner_id is None:
         return GraphData(nodes=[], edges=[])
     graph = KnowledgeGraph(_require_sessionmaker(request))
-    return await graph.get_session_graph(user_id=session.user_id, session_id=session_id)
+    return await graph.get_session_graph(user_id=owner_id, session_id=session_id)
 
 
 @router.get(

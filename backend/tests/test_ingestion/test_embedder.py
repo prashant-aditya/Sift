@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
+import numpy as np
 import pytest
 
 from app.ingestion.embedder import BATCH_SIZE, DIMENSIONS, EmbeddingGenerator
@@ -185,3 +186,39 @@ class TestNormalisation:
 
         assert len(result) == 1
         assert result[0] == pytest.approx([2.0, 3.0, 4.0])
+
+
+async def test_the_local_model_never_blocks_the_event_loop():
+    """Loading or running the model takes seconds; other requests must go on."""
+    import asyncio
+    import time
+
+    class SlowModel:
+        running = 0
+
+        def encode(self, texts):
+            # The tokenizer can't be shared: one call at a time.
+            assert self.running == 0
+            self.running += 1
+            time.sleep(0.2)
+            self.running -= 1
+            return [np.zeros(DIMENSIONS) for _ in texts]
+
+    gen = EmbeddingGenerator()
+    gen._local_model = SlowModel()
+
+    longest = 0.0
+
+    async def heartbeat() -> None:
+        nonlocal longest
+        while True:
+            before = time.monotonic()
+            await asyncio.sleep(0.01)
+            longest = max(longest, time.monotonic() - before)
+
+    beat = asyncio.create_task(heartbeat())
+    vectors = await asyncio.gather(*(gen.embed([f"text {i}"]) for i in range(3)))
+    beat.cancel()
+
+    assert [len(v[0]) for v in vectors] == [384, 384, 384]
+    assert longest < 0.15
