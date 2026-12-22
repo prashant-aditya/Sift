@@ -132,7 +132,7 @@ def fallback_model(*, provider: str, model: str) -> Optional[FallbackModel]:
 
 
 def start_limit(seconds: float, fallback: Optional[FallbackModel]) -> float:
-    """How long the main model may take to start: shorter with a fallback."""
+    """How long the main model gets: shorter when a fallback can take over."""
     if fallback is None:
         return seconds
     return min(seconds, get_settings().llm_fallback_after_s)
@@ -286,7 +286,9 @@ class LLMClient:
                     contents=prompt,
                     config=config,
                 ),
-                seconds=get_settings().llm_request_timeout_s,
+                seconds=start_limit(
+                    get_settings().llm_request_timeout_s, self._fallback
+                ),
                 what=f"The {role} call",
             )
         return (response.text or "").strip()

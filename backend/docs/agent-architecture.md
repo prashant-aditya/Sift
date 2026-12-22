@@ -219,15 +219,16 @@ Measured on 21 Dec 2026 with `benchmarks/agent_benchmarks.py` against the dev st
 
 **Comparisons.**
 - **The specialists took 36.8 s.** That's from dispatch until both had reported; each plans, then searches.
-- **Model timeouts caused the worst delays.** In 2 of the 6 specialist runs, the main model didn't answer the planning call within 20 s, so the fallback model answered after that wait.
+- **Model timeouts caused the worst delays.** In 2 of the 6 specialist runs, the main model didn't answer the planning call within 20 s, so the agent gave up on it and followed its fixed policy.
 - **The fact-check took 12–19 s after that.** It checks three claims in parallel, with a median of 11.5 s per claim.
 - **The answer started a few seconds after the fact-check.**
 
 **Why the targets aren't met.** They assume fast model calls. With free-tier hosted models, each call takes 1.5–4 s, and a third of specialist runs wait out the 20 s fallback timer. Live sources add 4–8 s per search round. Not tried yet, in rough order of likely gain:
-1. A shorter fallback wait for agent calls.
-2. Skipping the specialists' planning step for short questions.
-3. Sharing search results between specialists.
-4. A paid model tier.
+1. Skipping the specialists' planning step for short questions.
+2. Sharing search results between specialists.
+3. A paid model tier.
+
+**Changed since these runs (22 December 2026):** every model call now switches to the fallback model after 8 s. Before, an agent call that hung was cancelled at 20 s, before the fallback had a turn.
 
 To measure again, run this from `backend/`, with a token for a signed-in user:
 
@@ -246,7 +247,7 @@ python -m benchmarks.agent_benchmarks all --api http://localhost:8000 --token-fi
 | `AGENT_SPECIALIST_TIMEOUT_S` | `75` | Time limit of each specialist |
 | `AGENT_EXTRA_TOOLS` | empty | Extra tools, `module:Class` comma-separated ([guide](adding-agent-tools.md)) |
 | `PROACTIVE_TRENDING_ENABLED` | `true` | Trending suggestions (Hacker News, r/programming) |
-| `LLM_FALLBACK_PROVIDER`, `LLM_FALLBACK_MODEL`, `LLM_FALLBACK_AFTER_S` | `nvidia`, Nemotron 3.5 Lightning, `20` | Fallback model |
+| `LLM_FALLBACK_PROVIDER`, `LLM_FALLBACK_MODEL`, `LLM_FALLBACK_AFTER_S` | `nvidia`, Nemotron 3.5 Lightning, `8` | Fallback model, and how long the main model gets before it takes over |
 
 ## Code map
 

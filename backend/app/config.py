@@ -73,9 +73,11 @@ class Settings(BaseSettings):
     # supported, and it needs NVIDIA_API_KEY; an empty provider turns it off.
     llm_fallback_provider: str = "nvidia"
     llm_fallback_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
-    # With a fallback available, how long the answer and the question split
-    # may take to start on the main model before switching to the fallback.
-    llm_fallback_after_s: float = 20.0
+    # With a fallback available, how long the main model gets before Sift
+    # switches: to start the answer, or to finish any other call. Healthy
+    # calls take about 1.4 s (95% are under 8 s). Keep it well under the
+    # agents' 20 s limit per call, or the fallback gets no turn there.
+    llm_fallback_after_s: float = 8.0
     # NVIDIA-hosted reasoning models think before answering by default, which
     # can use up the whole reply budget; ask them to answer directly.
     nvidia_disable_thinking: bool = True
